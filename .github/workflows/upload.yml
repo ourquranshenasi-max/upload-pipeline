@@ -27,7 +27,7 @@ on:
         default: false
 
   issues:
-    types: [opened, labeled]
+    types: [labeled]
 
 jobs:
   upload:
@@ -35,8 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
 
-    # Only run for issues with "upload-request" label, or manual dispatch
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && contains(github.event.issue.labels.*.name, 'upload-request'))
+    # Only run for issues with "upload-request" label being added, or manual dispatch
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.label.name == 'upload-request')
 
     steps:
       - name: Checkout repository

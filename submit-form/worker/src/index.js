@@ -677,7 +677,7 @@ export function diagnoseFailure(logText) {
   if (/invalid_grant|token.*(expired|revoked)|refresh token/.test(text)) {
     return "The YouTube authorization has expired. The owner needs to refresh the YouTube token in the repo secrets, then this session can be submitted again.";
   }
-  if (/quota|quotaexceeded|daily limit/.test(text)) {
+  if (/quota|quotaexceeded|daily limit|uploadlimitexceeded|exceeded.*upload.*limit/.test(text)) {
     return "YouTube's daily upload quota is used up. Please try again tomorrow.";
   }
   if (/permission|not shared|anyone with the link|403|404|not found|unable to download|download.*fail/.test(text)) {
@@ -749,6 +749,7 @@ export async function handleStatus(env, ref) {
   }
 
   let logTail = "";
+  let fullLog = "";
   let youtubeUrl = "";
   if (job?.id) {
     const logRes = await fetch(`${api}/actions/jobs/${job.id}/logs`, {
@@ -756,12 +757,13 @@ export async function handleStatus(env, ref) {
     }).catch(() => null);
     if (logRes && logRes.ok) {
       const text = await logRes.text().catch(() => "");
+      fullLog = text;
       logTail = cleanLogTail(text);
       youtubeUrl = findYouTubeUrl(text);
     }
   }
 
-  const diagnosis = failed ? diagnoseFailure(logTail) : "";
+  const diagnosis = failed ? diagnoseFailure(fullLog || logTail) : "";
   if (diagnosis) note = diagnosis;
 
   const steps = (job?.steps || [])

@@ -23,6 +23,21 @@ anonymous submitters; the default playlist is used and no artifacts are kept.
 
 ## One-time setup
 
+### 0. Apply the hardened workflow (required before deploying the form)
+
+The file `submit-form/github/upload.yml` in this repo is a hardened
+replacement for `.github/workflows/upload.yml`. It must be applied by the
+repo owner, because GitHub does not let apps modify workflow files without
+a special permission. The old workflow interpolates submitter input into
+shell commands and `eval`s them, which is unsafe once anonymous submitters
+can trigger it.
+
+To apply it: open `submit-form/github/upload.yml` on GitHub, copy its full
+contents, then open `.github/workflows/upload.yml`, click the pencil
+(edit) icon, select all, paste, and commit. Behavior is otherwise the
+same: issue submissions with the `upload-request` label still work, and
+uploads are still unlisted.
+
 ### 1. Create a fine-grained GitHub token for the form
 
 GitHub → Settings → Developer settings → Fine-grained tokens → Generate:

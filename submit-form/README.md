@@ -173,7 +173,7 @@ The same logs are in the Cloudflare dashboard under the Worker's Logs tab.
   the "couldn't start the upload" message until you do this, so set a
   calendar reminder a week before its expiry date.
 - **Limits:** `RATE_LIMIT_PER_IP_PER_HOUR` (default 5) and `DAILY_LIMIT`
-  (default 10) in `wrangler.toml`, then redeploy. Note the YouTube API
+  (default 5) in `wrangler.toml`, then redeploy. Note the YouTube API
   quota allows roughly 6 uploads/day on the default quota, so a daily
   limit near that protects the quota from being burned by spam.
 - **Submission log:** stored privately in KV as `log:<reference>` entries

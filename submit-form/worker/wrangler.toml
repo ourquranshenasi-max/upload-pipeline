@@ -13,7 +13,7 @@ GITHUB_REF = "main"
 # Leave empty to use the pipeline's built-in default playlist.
 DEFAULT_PLAYLIST_ID = ""
 RATE_LIMIT_PER_IP_PER_HOUR = "5"
-DAILY_LIMIT = "10"
+DAILY_LIMIT = "5"
 # Kill switch: set to "true" and redeploy to pause submissions.
 SUBMISSIONS_PAUSED = "false"
 # Optional captcha: set your Turnstile site key here and the secret via

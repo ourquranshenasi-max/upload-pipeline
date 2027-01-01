@@ -438,7 +438,7 @@ async function checkLimits(env, ip, fileId) {
   const day = now.toISOString().slice(0, 10).replace(/-/g, "");
   const hour = `${day}${String(now.getUTCHours()).padStart(2, "0")}`;
   const perIpLimit = Number(env.RATE_LIMIT_PER_IP_PER_HOUR || 5);
-  const dailyLimit = Number(env.DAILY_LIMIT || 10);
+  const dailyLimit = Number(env.DAILY_LIMIT || 5);
 
   const dupRef = await kv.get(`dup:${fileId}`);
   if (dupRef) {

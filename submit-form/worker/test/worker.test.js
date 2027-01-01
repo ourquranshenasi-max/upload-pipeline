@@ -138,5 +138,8 @@ test("GET / serves the form without leaking secrets", async () => {
   assert.equal(res.status, 200);
   const html = await res.text();
   assert.match(html, /Google Drive link/);
+  assert.match(html, /Tafseer Session Upload/);
+  assert.match(html, /id="title-preview"/);
+  assert.match(html, /Video title preview/);
   assert.doesNotMatch(html, /test-password/);
 });

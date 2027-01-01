@@ -131,7 +131,7 @@ const SECURITY_HEADERS = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "content-security-policy":
-    "default-src 'none'; style-src 'unsafe-inline'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; form-action 'self'; base-uri 'none'",
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; form-action 'self'; base-uri 'none'",
 };
 
 function page(bodyHtml) {
@@ -140,20 +140,105 @@ function page(bodyHtml) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Submit a session for upload</title>
+<title>Tafseer Session Upload</title>
 <style>
-  :root { color-scheme: light dark; }
-  body { font-family: system-ui, sans-serif; margin: 0; padding: 24px 16px; line-height: 1.45; }
-  main { max-width: 560px; margin: 0 auto; }
-  h1 { font-size: 1.4rem; }
-  label { display: block; font-weight: 600; margin: 18px 0 4px; }
-  .hint { font-weight: 400; font-size: 0.9rem; opacity: 0.75; margin: 2px 0 6px; }
-  input { width: 100%; box-sizing: border-box; padding: 10px; font-size: 1rem;
-          border: 1px solid #8888; border-radius: 8px; background: transparent; color: inherit; }
-  button { margin-top: 24px; width: 100%; padding: 12px; font-size: 1rem; font-weight: 600;
-           border: 0; border-radius: 8px; background: #2563eb; color: #fff; cursor: pointer; }
-  .error { border: 1px solid #dc2626; color: #dc2626; padding: 10px 12px; border-radius: 8px; }
-  .ok { border: 1px solid #16a34a; color: #16a34a; padding: 10px 12px; border-radius: 8px; }
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f1e7; --card: #fffdf7; --ink: #22332b; --muted: #6d7d73;
+    --line: #e4dcc9; --teal: #0f766e; --teal-dark: #0b5a54; --gold: #b98f2e;
+    --soft: #edf4ef; --error: #b3261e; --error-bg: #fdf0ef;
+    --ok: #157347; --ok-bg: #ecf6ef; --shadow: 0 18px 45px rgba(59, 72, 52, .14);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101713; --card: #18211c; --ink: #e9f0ea; --muted: #9db0a4;
+      --line: #2b3a32; --teal: #14957f; --teal-dark: #0f766e; --gold: #d3ab55;
+      --soft: #1d2b23; --error: #f2b8b5; --error-bg: #33201e;
+      --ok: #8fd6ae; --ok-bg: #1c2f24; --shadow: 0 18px 45px rgba(0, 0, 0, .45);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    margin: 0; padding: 36px 16px 48px; line-height: 1.5; color: var(--ink);
+    background:
+      radial-gradient(560px 300px at 12% -60px, rgba(185, 143, 46, .16), transparent 65%),
+      radial-gradient(640px 340px at 95% 0, rgba(15, 118, 110, .14), transparent 65%),
+      var(--bg);
+    min-height: 100vh;
+  }
+  main {
+    max-width: 600px; margin: 0 auto; background: var(--card);
+    border: 1px solid var(--line); border-radius: 24px;
+    padding: 34px 30px 30px; box-shadow: var(--shadow);
+  }
+  @media (max-width: 540px) { main { padding: 26px 20px 24px; border-radius: 20px; } }
+  .badge {
+    width: 58px; height: 70px; margin: 0 auto 14px;
+    border-radius: 29px 29px 14px 14px;
+    background: linear-gradient(160deg, var(--teal), var(--teal-dark));
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18), 0 8px 18px rgba(15, 118, 110, .28);
+  }
+  h1 {
+    font-family: Georgia, "Times New Roman", serif; font-weight: 600;
+    font-size: 1.75rem; text-align: center; margin: 0 0 6px; letter-spacing: .2px;
+  }
+  .subtitle { text-align: center; color: var(--muted); margin: 0 auto 16px; max-width: 44ch; }
+  .rule { display: flex; align-items: center; gap: 12px; margin: 18px 6px 4px; color: var(--gold); }
+  .rule::before, .rule::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+  .rule span { font-size: .8rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 14px 0 6px; }
+  .chip {
+    font-size: .82rem; font-weight: 600; color: var(--teal-dark);
+    background: var(--soft); border: 1px solid var(--line);
+    padding: 4px 12px; border-radius: 999px;
+  }
+  @media (prefers-color-scheme: dark) { .chip { color: #7fd8c3; } }
+  label { display: block; font-weight: 600; font-size: .95rem; margin: 18px 0 5px; }
+  label .req { color: var(--gold); }
+  .hint { font-weight: 400; font-size: .87rem; color: var(--muted); margin: 0 0 7px; }
+  input {
+    width: 100%; padding: 12px 14px; font-size: 1rem; color: inherit;
+    border: 1.5px solid var(--line); border-radius: 12px; background: transparent;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  input::placeholder { color: var(--muted); opacity: .75; }
+  input:focus {
+    outline: none; border-color: var(--teal);
+    box-shadow: 0 0 0 4px rgba(15, 118, 110, .16);
+  }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 540px) { .row { grid-template-columns: 1fr; gap: 0; } }
+  .preview {
+    margin-top: 24px; background: var(--soft); border: 1px solid var(--line);
+    border-radius: 14px; padding: 14px 16px 12px;
+  }
+  .preview-label {
+    font-size: .72rem; font-weight: 700; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--gold); margin-bottom: 5px;
+    display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .preview-label .count { letter-spacing: 0; text-transform: none; color: var(--muted); font-weight: 600; }
+  .preview-label .count.over { color: var(--error); }
+  #title-preview {
+    font-family: Georgia, "Times New Roman", serif; font-size: 1.06rem;
+    line-height: 1.45; overflow-wrap: anywhere;
+  }
+  button {
+    margin-top: 24px; width: 100%; padding: 14px; font-size: 1.02rem; font-weight: 700;
+    border: 0; border-radius: 14px; cursor: pointer; color: #fff;
+    background: linear-gradient(160deg, var(--teal), var(--teal-dark));
+    box-shadow: 0 10px 22px rgba(15, 118, 110, .28);
+    transition: transform .15s ease, box-shadow .15s ease;
+  }
+  button:hover { transform: translateY(-1px); box-shadow: 0 13px 26px rgba(15, 118, 110, .34); }
+  button:active { transform: translateY(0); }
+  .error, .ok { padding: 12px 14px; border-radius: 12px; margin: 16px 0 4px; }
+  .error { border: 1px solid var(--error); color: var(--error); background: var(--error-bg); }
+  .ok { border: 1px solid var(--ok); color: var(--ok); background: var(--ok-bg); }
+  .footer { text-align: center; color: var(--muted); font-size: .88rem; margin: 22px 0 0; }
+  .center { text-align: center; }
   .hp { position: absolute; left: -9999px; }
 </style>
 </head>
@@ -161,42 +246,108 @@ function page(bodyHtml) {
 </html>`;
 }
 
+const BADGE = `<div class="badge" aria-hidden="true">
+  <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 6c-1.6-1.5-3.8-2.2-6.5-2.2v13.2c2.7 0 4.9.7 6.5 2.2 1.6-1.5 3.8-2.2 6.5-2.2V3.8C15.8 3.8 13.6 4.5 12 6z"/>
+    <path d="M12 6v13.2"/>
+    <path d="M15.9 8.1a2.3 2.3 0 1 0 1.7 3.4 2.8 2.8 0 0 1-1.7-3.4z" fill="#e9c767" stroke="none"/>
+  </svg>
+</div>`;
+
+const TITLE_PREVIEW_SCRIPT = `<script>
+(function () {
+  var session = document.getElementById("session_number");
+  var ayat = document.getElementById("ayat_discussed");
+  var surah = document.getElementById("surah_name");
+  var date = document.getElementById("session_date");
+  var preview = document.getElementById("title-preview");
+  var count = document.getElementById("title-count");
+  if (!session || !preview) return;
+  function clean(v) { return v.replace(/\\s+/g, " ").trim(); }
+  function update() {
+    var s = clean(session.value);
+    var a = clean(ayat.value);
+    var name = clean(surah.value).replace(/^(surah|sura)\\s+/i, "");
+    var d = clean(date.value);
+    var title = "Tafseer e Quran | Session " + (s || "\\u2026");
+    if (a) title += " | Ayat " + a;
+    if (name) title += " | Surah " + name;
+    if (d) title += " | " + d;
+    preview.textContent = title;
+    if (s) {
+      count.textContent = title.length + " / 100";
+      count.classList.toggle("over", title.length > 100);
+    } else {
+      count.textContent = "";
+      count.classList.remove("over");
+    }
+  }
+  [session, ayat, surah, date].forEach(function (el) {
+    el.addEventListener("input", update);
+  });
+  update();
+})();
+</script>`;
+
+
 export function renderForm(env, { error = "", values = {} } = {}) {
   if (env.SUBMISSIONS_PAUSED === "true") {
-    return page(`<h1>Submissions are paused</h1>
-      <p>Uploads are temporarily paused. Please try again later.</p>`);
+    return page(`${BADGE}<h1>Submissions are paused</h1>
+      <p class="subtitle">Uploads are temporarily paused. Please try again later.</p>`);
   }
   const turnstile = env.TURNSTILE_SITE_KEY
     ? `<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
        <div class="cf-turnstile" data-sitekey="${escapeHtml(env.TURNSTILE_SITE_KEY)}" style="margin-top:18px"></div>`
     : "";
   return page(`
-    <h1>Submit a session for upload</h1>
-    <p>No account or name needed. Paste the Google Drive link to the MP4, MP3, or M4A file;
-       it will be uploaded to YouTube as <strong>unlisted</strong> and added to the playlist.</p>
+    ${BADGE}
+    <h1>Tafseer Session Upload</h1>
+    <p class="subtitle">Share a recording of a Quran tafseer session. Paste the Google Drive
+       link and a few details, and it will be uploaded to YouTube as unlisted.</p>
+    <div class="chips">
+      <span class="chip">MP4 &middot; MP3 &middot; M4A</span>
+      <span class="chip">Unlisted on YouTube</span>
+      <span class="chip">No account needed</span>
+    </div>
+    <div class="rule" aria-hidden="true"><span>&#10022;</span></div>
     ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     <form method="post" action="/submit">
-      <label for="drive_link">Google Drive link *</label>
+      <label for="drive_link">Google Drive link <span class="req">*</span></label>
       <p class="hint">Share link with viewer access, e.g. https://drive.google.com/file/d/.../view</p>
       <input id="drive_link" name="drive_link" type="url" required
              value="${escapeHtml(values.drive_link)}" placeholder="https://drive.google.com/file/d/.../view">
 
-      <label for="session_number">Session number *</label>
-      <input id="session_number" name="session_number" type="text" inputmode="numeric" required
-             value="${escapeHtml(values.session_number)}" placeholder="264">
+      <div class="row">
+        <div>
+          <label for="session_number">Session number <span class="req">*</span></label>
+          <input id="session_number" name="session_number" type="text" inputmode="numeric" required
+                 value="${escapeHtml(values.session_number)}" placeholder="264">
+        </div>
+        <div>
+          <label for="session_date">Date</label>
+          <input id="session_date" name="session_date" type="date" value="${escapeHtml(values.session_date)}">
+        </div>
+      </div>
 
-      <label for="ayat_discussed">Ayat discussed</label>
-      <input id="ayat_discussed" name="ayat_discussed" type="text"
-             value="${escapeHtml(values.ayat_discussed)}" placeholder="e.g. 5-12 or 15">
+      <div class="row">
+        <div>
+          <label for="ayat_discussed">Ayat discussed</label>
+          <input id="ayat_discussed" name="ayat_discussed" type="text"
+                 value="${escapeHtml(values.ayat_discussed)}" placeholder="e.g. 5-12 or 15">
+        </div>
+        <div>
+          <label for="surah_name">Surah name</label>
+          <input id="surah_name" name="surah_name" type="text"
+                 value="${escapeHtml(values.surah_name)}" placeholder="Al-Baqarah">
+        </div>
+      </div>
 
-      <label for="surah_name">Surah name</label>
-      <input id="surah_name" name="surah_name" type="text"
-             value="${escapeHtml(values.surah_name)}" placeholder="Al-Baqarah">
+      <div class="preview" aria-live="polite">
+        <div class="preview-label"><span>Video title preview</span><span class="count" id="title-count"></span></div>
+        <div id="title-preview">Tafseer e Quran | Session &hellip;</div>
+      </div>
 
-      <label for="session_date">Date</label>
-      <input id="session_date" name="session_date" type="date" value="${escapeHtml(values.session_date)}">
-
-      <label for="password">Password *</label>
+      <label for="password">Password <span class="req">*</span></label>
       <p class="hint">The shared submission password.</p>
       <input id="password" name="password" type="password" required autocomplete="off">
 
@@ -205,18 +356,27 @@ export function renderForm(env, { error = "", values = {} } = {}) {
       </div>
       ${turnstile}
       <button type="submit">Submit for upload</button>
-    </form>`);
+    </form>
+    <p class="footer">Jazakumullah khairan for sharing the knowledge.</p>
+    ${TITLE_PREVIEW_SCRIPT}`);
 }
 
 function renderSuccess(title, ref) {
   return page(`
+    ${BADGE}
     <h1>Received, thank you</h1>
-    <p class="ok">Your submission is being processed.</p>
-    <p><strong>${escapeHtml(title)}</strong></p>
-    <p>Downloading, converting, and uploading usually takes a while. The video will appear
-       on YouTube as unlisted and be added to the playlist. No need to submit it again.</p>
-    ${ref ? `<p class="hint">Reference: ${escapeHtml(ref)}</p>` : ""}`);
+    <p class="ok center">Your submission is being processed.</p>
+    <div class="preview">
+      <div class="preview-label"><span>Video title</span></div>
+      <div id="title-preview">${escapeHtml(title)}</div>
+    </div>
+    <p class="subtitle" style="margin-top:18px">Downloading, converting, and uploading usually takes a while.
+       The video will appear on YouTube as unlisted and be added to the playlist.
+       No need to submit it again.</p>
+    ${ref ? `<p class="hint center">Reference: ${escapeHtml(ref)}</p>` : ""}
+    <p class="footer">Jazakumullah khairan for sharing the knowledge.</p>`);
 }
+
 
 async function verifyTurnstile(env, token, ip) {
   const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {

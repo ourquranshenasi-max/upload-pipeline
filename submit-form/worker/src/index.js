@@ -306,8 +306,6 @@ export function renderForm(env, { error = "", values = {} } = {}) {
        link and a few details, and it will be uploaded to YouTube as unlisted.</p>
     <div class="chips">
       <span class="chip">MP4 &middot; MP3 &middot; M4A</span>
-      <span class="chip">Unlisted on YouTube</span>
-      <span class="chip">No account needed</span>
     </div>
     <div class="rule" aria-hidden="true"><span>&#10022;</span></div>
     ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -357,7 +355,6 @@ export function renderForm(env, { error = "", values = {} } = {}) {
       ${turnstile}
       <button type="submit">Submit for upload</button>
     </form>
-    <p class="footer">Jazakumullah khairan for sharing the knowledge.</p>
     ${TITLE_PREVIEW_SCRIPT}`);
 }
 
@@ -374,7 +371,7 @@ function renderSuccess(title, ref) {
        The video will appear on YouTube as unlisted and be added to the playlist.
        No need to submit it again.</p>
     ${ref ? `<p class="hint center">Reference: ${escapeHtml(ref)}</p>` : ""}
-    <p class="footer">Jazakumullah khairan for sharing the knowledge.</p>`);
+    `);
 }
 
 

@@ -1,0 +1,26 @@
+# ── Google API credentials (SENSITIVE — never commit) ─────────────────────────
+client_secret_*.json
+token.json
+token_drive.json
+
+# ── Environment file ─────────────────────────────────────────────────────────
+.env
+
+# ── Python ─────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+env/
+
+# ── Working directories (can contain large media files) ───────────────────────
+audio/
+video/
+
+# ── Pipeline logs ────────────────────────────────────────────────────────────
+pipeline.log

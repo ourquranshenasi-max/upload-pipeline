@@ -183,7 +183,18 @@ The same logs are in the Cloudflare dashboard under the Worker's Logs tab.
 
 ### Troubleshooting
 
-Run `npx wrangler tail`, submit the form, and read the error line:
+The form checks every 15 minutes that its GitHub token can still reach the
+workflow. If the token has expired or lost permission, the form itself
+shows an "Uploads are temporarily unavailable" banner with the error code
+and disables the submit button, so submitters find out before filling
+anything in. If a submission does fail to start, the error message shows
+the code (401/403/404 usually means the token needs attention). Once a
+run has started, its progress page shows the steps and log tail, and
+translates common failures (expired YouTube authorization, daily quota,
+unshared Drive file) into plain words.
+
+For anything else, run `npx wrangler tail`, submit the form, and read the
+error line:
 
 - `GitHub dispatch failed 401` - the token value in the
   `GH_DISPATCH_TOKEN` secret is wrong or expired. Regenerate the token and

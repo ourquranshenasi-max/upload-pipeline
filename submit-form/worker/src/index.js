@@ -235,6 +235,7 @@ ${refreshSeconds ? `<meta http-equiv="refresh" content="${refreshSeconds}">` : "
   }
   button:hover { transform: translateY(-1px); box-shadow: 0 13px 26px rgba(15, 118, 110, .34); }
   button:active { transform: translateY(0); }
+  button:disabled { opacity: .55; cursor: not-allowed; transform: none; box-shadow: none; }
   .error, .ok { padding: 12px 14px; border-radius: 12px; margin: 16px 0 4px; }
   .error { border: 1px solid var(--error); color: var(--error); background: var(--error-bg); }
   .ok { border: 1px solid var(--ok); color: var(--ok); background: var(--ok-bg); }
@@ -281,6 +282,14 @@ const BADGE = `<div class="badge" aria-hidden="true">
   </svg>
 </div>`;
 
+const PLAYLIST_URL =
+  "https://www.youtube.com/playlist?list=PLTq8rPuD_SWWN1lzlPtI-uxq_H8BnURrh";
+
+function playlistLink(env, label = "View all sessions playlist") {
+  const url = env.PLAYLIST_URL || PLAYLIST_URL;
+  return `<p class="center"><a class="btnlink secondary" href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(label)}</a></p>`;
+}
+
 const TITLE_PREVIEW_SCRIPT = `<script>
 (function () {
   var session = document.getElementById("session_number");
@@ -317,7 +326,7 @@ const TITLE_PREVIEW_SCRIPT = `<script>
 </script>`;
 
 
-export function renderForm(env, { error = "", values = {} } = {}) {
+export function renderForm(env, { error = "", values = {}, health = null } = {}) {
   if (env.SUBMISSIONS_PAUSED === "true") {
     return page(`${BADGE}<h1>Submissions are paused</h1>
       <p class="subtitle">Uploads are temporarily paused. Please try again later.</p>`);
@@ -334,7 +343,12 @@ export function renderForm(env, { error = "", values = {} } = {}) {
     <div class="chips">
       <span class="chip">MP4 &middot; MP3 &middot; M4A</span>
     </div>
+    ${playlistLink(env)}
     <div class="rule" aria-hidden="true"><span>&#10022;</span></div>
+    ${health && !health.ok ? `<p class="error">Uploads are temporarily unavailable right now
+      (the owner's access token needs attention, error ${escapeHtml(String(health.status || ""))}).
+      Please contact the owner and try again later. Nothing you submit will be lost track of;
+      it simply cannot start yet.</p>` : ""}
     ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     <form method="post" action="/submit">
       <label for="drive_link">Google Drive link <span class="req">*</span></label>
@@ -380,12 +394,12 @@ export function renderForm(env, { error = "", values = {} } = {}) {
         <label>Website<input name="website" type="text" tabindex="-1" autocomplete="off"></label>
       </div>
       ${turnstile}
-      <button type="submit">Submit for upload</button>
+      <button type="submit" ${health && !health.ok ? "disabled" : ""}>Submit for upload</button>
     </form>
     ${TITLE_PREVIEW_SCRIPT}`);
 }
 
-function renderSuccess(title, ref, runUrl = "") {
+function renderSuccess(title, ref, runUrl = "", env = {}) {
   return page(`
     ${BADGE}
     <h1>Received, thank you</h1>
@@ -399,6 +413,7 @@ function renderSuccess(title, ref, runUrl = "") {
        No need to submit it again.</p>
     ${ref ? `<p class="center"><a class="btnlink" href="/status/${escapeHtml(ref)}">View progress and logs</a></p>` : ""}
     ${runUrl ? `<p class="center"><a class="btnlink secondary" href="${escapeHtml(runUrl)}" target="_blank" rel="noopener">Full progress on GitHub</a></p>` : ""}
+    ${playlistLink(env)}
     ${ref ? `<p class="hint center">Reference: ${escapeHtml(ref)}</p>` : ""}
     `);
 }
@@ -449,7 +464,7 @@ async function checkLimits(env, ip, fileId) {
 
 async function recordSubmission(env, ip, value, ref, run = {}) {
   const kv = env.SUBMISSIONS;
-  if (!kv) return;
+  if (!kv) return false;
   const ipHash = (await sha256Hex(`${env.SUBMIT_PASSWORD}:${ip}`)).slice(0, 16);
   await Promise.all([
     kv.put(`dup:${value.fileId}`, ref, { expirationTtl: 7 * 24 * 3600 }),
@@ -459,6 +474,7 @@ async function recordSubmission(env, ip, value, ref, run = {}) {
       { expirationTtl: 90 * 24 * 3600 },
     ),
   ]);
+  return true;
 }
 
 async function dispatchWorkflow(env, value) {
@@ -542,7 +558,11 @@ export async function handleSubmit(request, env) {
   if (!res || !res.ok) {
     const detail = res ? (await res.text().catch(() => "")).slice(0, 500) : "network error";
     console.error("GitHub dispatch failed", res ? res.status : "", detail);
-    return showError("We couldn't start the upload just now. Please wait a few minutes and try again; if it keeps failing, contact the owner.", 502);
+    const code = res ? res.status : "network";
+    const ownerHint = [401, 403, 404].includes(code)
+      ? " This usually means the owner's access token has expired or lost permission, so please let the owner know."
+      : " Please wait a few minutes and try again.";
+    return showError(`We couldn't start the upload just now (error ${code}).${ownerHint}`, 502);
   }
 
   const runData = await res.json().catch(() => ({}));
@@ -550,8 +570,9 @@ export async function handleSubmit(request, env) {
     runId: runData.workflow_run_id || null,
     runUrl: runData.html_url || "",
   };
-  await recordSubmission(env, ip, value, ref, run).catch((err) => console.error("KV log failed", err));
-  return new Response(renderSuccess(value.title, env.SUBMISSIONS ? ref : "", run.runUrl), { headers: SECURITY_HEADERS });
+  const recorded = await recordSubmission(env, ip, value, ref, run)
+    .catch((err) => { console.error("KV log failed", err); return false; });
+  return new Response(renderSuccess(value.title, recorded ? ref : "", run.runUrl, env), { headers: SECURITY_HEADERS });
 }
 
 
@@ -601,6 +622,74 @@ function cleanLogTail(text, maxLines = 50) {
 function findYouTubeUrl(text) {
   const match = text.match(/https:\/\/(?:www\.)?youtube\.com\/watch\?v=[\w-]+|https:\/\/youtu\.be\/[\w-]+/);
   return match ? match[0] : "";
+}
+
+
+// Cached check that the GitHub token can still reach the workflow, so an
+// expired or mis-permissioned token shows a clear banner on the form
+// instead of failing only after someone fills it in.
+let healthCache = { at: 0, result: null, fingerprint: "" };
+function tokenFingerprint(token) {
+  let hash = 0;
+  for (const ch of String(token)) hash = ((hash << 5) - hash + ch.charCodeAt(0)) | 0;
+  return String(hash);
+}
+export async function checkDispatchHealth(env) {
+  if (!env.GH_DISPATCH_TOKEN) return { ok: false, status: "missing" };
+  const fingerprint = tokenFingerprint(env.GH_DISPATCH_TOKEN);
+  const now = Date.now();
+  if (healthCache.result && healthCache.fingerprint === fingerprint
+      && now - healthCache.at < 15 * 60 * 1000) return healthCache.result;
+  const kv = env.SUBMISSIONS;
+  if (kv) {
+    const cached = await kv.get("health:dispatch").catch(() => null);
+    if (cached) {
+      try {
+        const parsed = JSON.parse(cached);
+        if (parsed.fingerprint === fingerprint && now - parsed.at < 15 * 60 * 1000) {
+          healthCache = { at: parsed.at, result: parsed.result, fingerprint };
+          return parsed.result;
+        }
+      } catch { /* fall through to a fresh check */ }
+    }
+  }
+  const { owner, repo, workflow } = repoParts(env);
+  const res = await fetch(
+    `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${workflow}`,
+    { headers: githubHeaders(env) },
+  ).catch(() => null);
+  // Only auth/permission/not-found answers mean the token is the problem.
+  // Network trouble or GitHub 5xx should not block submissions.
+  const result = !res || res.ok || ![401, 403, 404].includes(res.status)
+    ? { ok: true, status: res ? res.status : "network" }
+    : { ok: false, status: res.status };
+  if (!result.ok) console.error("Dispatch health check failed", result.status);
+  healthCache = { at: now, result, fingerprint };
+  if (kv) {
+    await kv.put("health:dispatch", JSON.stringify({ at: now, result, fingerprint }),
+      { expirationTtl: 3600 }).catch(() => {});
+  }
+  return result;
+}
+
+export function diagnoseFailure(logText) {
+  const text = (logText || "").toLowerCase();
+  if (/invalid_grant|token.*(expired|revoked)|refresh token/.test(text)) {
+    return "The YouTube authorization has expired. The owner needs to refresh the YouTube token in the repo secrets, then this session can be submitted again.";
+  }
+  if (/quota|quotaexceeded|daily limit/.test(text)) {
+    return "YouTube's daily upload quota is used up. Please try again tomorrow.";
+  }
+  if (/permission|not shared|anyone with the link|403|404|not found|unable to download|download.*fail/.test(text)) {
+    return "The file could not be downloaded from Google Drive. Please check the link is shared with viewer access (anyone with the link) and points to an MP4, MP3, or M4A file, then submit again.";
+  }
+  if (/no space|disk|too large|file size/.test(text)) {
+    return "The file may be too large for the upload runner. Please contact the owner.";
+  }
+  if (/playlist/.test(text)) {
+    return "The video may have uploaded, but adding it to the playlist failed. Please contact the owner before resubmitting, to avoid a duplicate.";
+  }
+  return "";
 }
 
 export async function handleStatus(env, ref) {
@@ -653,7 +742,8 @@ export async function handleStatus(env, ref) {
   } else if (failed) {
     headline = "Something went wrong";
     note = "The upload did not finish. Please contact the owner and mention the reference below.";
-  } else if (status === "unknown") {
+  }
+  else if (status === "unknown") {
     headline = "Checking progress";
     note = "We could not reach GitHub just now. This page will try again shortly.";
   }
@@ -670,6 +760,9 @@ export async function handleStatus(env, ref) {
       youtubeUrl = findYouTubeUrl(text);
     }
   }
+
+  const diagnosis = failed ? diagnoseFailure(logTail) : "";
+  if (diagnosis) note = diagnosis;
 
   const steps = (job?.steps || [])
     .filter((step) => !/^post /i.test(step.name))
@@ -692,6 +785,7 @@ export async function handleStatus(env, ref) {
     <div id="title-preview">${escapeHtml(record.title || "")}</div></div>
     ${steps ? `<ul class="steps">${steps}</ul>` : ""}
     ${succeeded && youtubeUrl ? `<p class="center"><a class="btnlink" href="${escapeHtml(youtubeUrl)}" target="_blank" rel="noopener">Watch on YouTube</a></p>` : ""}
+    ${succeeded ? playlistLink(env) : ""}
     ${logTail ? `<details class="logs" ${failed ? "open" : ""}><summary>View logs</summary><pre>${escapeHtml(logTail)}</pre></details>`
       : `<p class="hint center" style="margin-top:18px">Detailed logs appear here as the upload progresses.</p>`}
     <p class="center"><a class="btnlink secondary" href="${escapeHtml(runUrl)}" target="_blank" rel="noopener">Full progress on GitHub</a></p>
@@ -705,7 +799,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/submit")) {
-      return new Response(renderForm(env), { headers: SECURITY_HEADERS });
+      const health = await checkDispatchHealth(env).catch(() => null);
+      return new Response(renderForm(env, { health }), { headers: SECURITY_HEADERS });
     }
     if (request.method === "POST" && url.pathname === "/submit") {
       return handleSubmit(request, env);

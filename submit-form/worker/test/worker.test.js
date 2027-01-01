@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import worker, {
   buildTitle,
+  diagnoseFailure,
   extractDriveFileId,
   passwordMatches,
   validateSubmission,
@@ -140,7 +141,8 @@ test("missing secrets fail closed", async () => {
   assert.equal(res.status, 503);
 });
 
-test("GET / serves the form without leaking secrets", async () => {
+test("GET / serves the form without leaking secrets", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ id: 1 }));
   const res = await worker.fetch(new Request("https://form.example/"),
     { SUBMIT_PASSWORD: "test-password", GH_DISPATCH_TOKEN: "token" });
   assert.equal(res.status, 200);
@@ -149,6 +151,8 @@ test("GET / serves the form without leaking secrets", async () => {
   assert.match(html, /Tafseer Session Upload/);
   assert.match(html, /id="title-preview"/);
   assert.match(html, /Video title preview/);
+  assert.match(html, /View all sessions playlist/);
+  assert.match(html, /youtube\.com\/playlist\?list=PLTq8rPuD_SWWN1lzlPtI-uxq_H8BnURrh/);
   assert.doesNotMatch(html, /test-password/);
 });
 
@@ -189,4 +193,21 @@ test("unknown status reference is a friendly 404", async () => {
   const res = await worker.fetch(new Request("https://form.example/status/abcdef0123456789"), env);
   assert.equal(res.status, 404);
   assert.match(await res.text(), /Status not found/);
+});
+
+test("expired GitHub token shows a clear banner on the form", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response("Bad credentials", { status: 401 }));
+  const env = { SUBMIT_PASSWORD: "test-password", GH_DISPATCH_TOKEN: "expired", SUBMISSIONS: fakeKv() };
+  const res = await worker.fetch(new Request("https://form.example/"), env);
+  const html = await res.text();
+  assert.match(html, /Uploads are temporarily unavailable/);
+  assert.match(html, /error 401/);
+  assert.match(html, /<button type="submit" disabled>/);
+});
+
+test("diagnoseFailure explains common failures in plain words", () => {
+  assert.match(diagnoseFailure("Error: invalid_grant: Token has been expired"), /YouTube authorization has expired/);
+  assert.match(diagnoseFailure("quotaExceeded"), /daily upload quota/);
+  assert.match(diagnoseFailure("Unable to download file: 404 Not Found"), /could not be downloaded from Google Drive/);
+  assert.equal(diagnoseFailure("some unrelated error"), "");
 });

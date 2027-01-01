@@ -21,8 +21,7 @@ SUBMISSIONS_PAUSED = "false"
 TURNSTILE_SITE_KEY = ""
 
 # Rate limiting, duplicate detection, and a private submission log.
-# Create the namespace once, then uncomment and fill in the id:
-#   wrangler kv namespace create SUBMISSIONS
-# [[kv_namespaces]]
-# binding = "SUBMISSIONS"
-# id = "REPLACE_WITH_KV_NAMESPACE_ID"
+# No id on purpose: Wrangler (>= 4.45) automatically provisions the KV
+# namespace on first deploy and writes the id back into this file.
+[[kv_namespaces]]
+binding = "SUBMISSIONS"

@@ -60,27 +60,14 @@ npm install
 npx wrangler login
 ```
 
-### 3. Create the KV namespace (rate limits, duplicates, log)
+### 3. KV namespace (rate limits, duplicates, log)
 
-```bash
-npx wrangler kv namespace create SUBMISSIONS
-```
+Nothing to do: `wrangler.toml` declares the `SUBMISSIONS` KV binding
+without an id, so Wrangler automatically creates the namespace on first
+deploy and writes the id back into your local `wrangler.toml`. Commit that
+updated file afterwards so future deploys reuse the same namespace.
 
-Uncomment the `[[kv_namespaces]]` block in `wrangler.toml` and paste the id
-it prints. Without KV the form still works, but there is no rate limiting,
-duplicate detection, or submission log — not recommended for a public link.
-
-### 4. Set the secrets
-
-```bash
-npx wrangler secret put SUBMIT_PASSWORD     # the shared password you give submitters
-npx wrangler secret put GH_DISPATCH_TOKEN   # the fine-grained token from step 1
-```
-
-Use a **new** password for this form, not one that has appeared anywhere in
-this public repo (see "Security cleanup" below).
-
-### 5. Deploy
+### 4. Deploy
 
 ```bash
 npx wrangler deploy
@@ -88,7 +75,19 @@ npx wrangler deploy
 
 Wrangler prints your form URL, like
 `https://upload-pipeline-submit.<your-subdomain>.workers.dev`.
-Share that link plus the password with submitters.
+Until the secrets in step 5 are set, the form safely refuses submissions.
+
+### 5. Set the secrets
+
+```bash
+npx wrangler secret put SUBMIT_PASSWORD     # the shared password you give submitters
+npx wrangler secret put GH_DISPATCH_TOKEN   # the fine-grained token from step 1
+```
+
+Each command prompts you to paste the value (it is not echoed). Use a
+**new** password for this form, not one that has appeared anywhere in
+this public repo (see "Security cleanup" below). Once both are set, share
+the form link plus the password with submitters.
 
 ### 6. Test
 

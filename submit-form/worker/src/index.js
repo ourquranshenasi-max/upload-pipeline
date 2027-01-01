@@ -440,8 +440,30 @@ async function checkLimits(env, ip, fileId) {
   const perIpLimit = Number(env.RATE_LIMIT_PER_IP_PER_HOUR || 5);
   const dailyLimit = Number(env.DAILY_LIMIT || 10);
 
-  if (await kv.get(`dup:${fileId}`)) {
-    return { ok: false, status: 409, error: "This file was already submitted recently, so it is probably already uploading or uploaded. No need to send it again." };
+  const dupRef = await kv.get(`dup:${fileId}`);
+  if (dupRef) {
+    // Allow resubmitting if the earlier attempt's workflow run failed
+    // (e.g. YouTube daily upload limit), instead of blocking for 7 days.
+    let previousFailed = false;
+    try {
+      const record = JSON.parse((await kv.get(`log:${dupRef}`)) || "null");
+      if (record?.runId) {
+        const { owner, repo } = repoParts(env);
+        const runRes = await fetch(
+          `https://api.github.com/repos/${owner}/${repo}/actions/runs/${record.runId}`,
+          { headers: githubHeaders(env) },
+        ).catch(() => null);
+        if (runRes && runRes.ok) {
+          const run = await runRes.json().catch(() => null);
+          previousFailed = run?.status === "completed" && run?.conclusion !== "success";
+        }
+      }
+    } catch { /* keep the duplicate block on any doubt */ }
+    if (previousFailed) {
+      await kv.delete(`dup:${fileId}`).catch(() => {});
+    } else {
+      return { ok: false, status: 409, error: "This file was already submitted recently, so it is probably already uploading or uploaded. No need to send it again." };
+    }
   }
   const ipKey = `rl:ip:${ip}:${hour}`;
   const dayKey = `rl:global:${day}`;

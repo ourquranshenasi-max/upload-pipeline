@@ -68,6 +68,7 @@ function fakeKv() {
     store,
     async get(key) { return store.get(key) ?? null; },
     async put(key, value) { store.set(key, value); },
+    async delete(key) { store.delete(key); },
   };
 }
 
@@ -210,4 +211,19 @@ test("diagnoseFailure explains common failures in plain words", () => {
   assert.match(diagnoseFailure("quotaExceeded"), /daily upload quota/);
   assert.match(diagnoseFailure("Unable to download file: 404 Not Found"), /could not be downloaded from Google Drive/);
   assert.equal(diagnoseFailure("some unrelated error"), "");
+});
+
+test("resubmitting a file whose previous run failed is allowed", async (t) => {
+  const kv = fakeKv();
+  kv.store.set(`dup:${DRIVE_ID}`, "abcdef0123456789");
+  kv.store.set("log:abcdef0123456789", JSON.stringify({ title: "old", runId: 111 }));
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url.endsWith("/actions/runs/111")) {
+      return Response.json({ status: "completed", conclusion: "failure" });
+    }
+    return Response.json({ workflow_run_id: 222, html_url: "https://github.com/x/y/actions/runs/222" });
+  });
+  const env = { SUBMIT_PASSWORD: "test-password", GH_DISPATCH_TOKEN: "token", SUBMISSIONS: kv };
+  const res = await worker.fetch(submitRequest(goodFields), env);
+  assert.equal(res.status, 200);
 });

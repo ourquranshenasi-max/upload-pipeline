@@ -1,0 +1,38 @@
+name: 📤 Upload Request
+description: Submit a Google Drive link for YouTube upload
+title: "[Upload] "
+labels: ["upload-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Paste a Google Drive share link below. The pipeline will download, convert to video, and upload to YouTube (unlisted) adding it to the playlist.
+  - type: input
+    id: drive_link
+    attributes:
+      label: Google Drive Link
+      placeholder: https://drive.google.com/file/d/1abc123XYZ/view
+      description: Share link (Viewer access is fine)
+    validations:
+      required: true
+  - type: input
+    id: title
+    attributes:
+      label: Custom Title (optional)
+      placeholder: Tafseer e Qur'an | Session 264
+    validations:
+      required: false
+  - type: input
+    id: playlist_id
+    attributes:
+      label: Playlist ID (optional)
+      placeholder: PLTq8rPuD_SWWN1lzlPtI-uxq_H8BnURrh
+    validations:
+      required: false
+  - type: checkboxes
+    id: options
+    attributes:
+      label: Options
+      options:
+        - label: Keep audio file after conversion
+        - label: Keep video file after upload

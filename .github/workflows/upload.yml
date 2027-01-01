@@ -26,11 +26,17 @@ on:
         type: boolean
         default: false
 
+  issues:
+    types: [opened, labeled]
+
 jobs:
   upload:
     name: Run Tafseer Pipeline
     runs-on: ubuntu-latest
     timeout-minutes: 120
+
+    # Only run for issues with "upload-request" label, or manual dispatch
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && contains(github.event.issue.labels.*.name, 'upload-request'))
 
     steps:
       - name: Checkout repository
@@ -65,36 +71,76 @@ jobs:
           echo "$TOKEN_DRIVE_JSON" > token_drive.json
           echo "$TOKEN_YOUTUBE_JSON" > token.json
 
+      - name: Parse inputs (manual or from issue)
+        id: parse
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            # Manual trigger - use inputs directly
+            echo "drive_link=${{ github.event.inputs.drive_link }}" >> $GITHUB_OUTPUT
+            echo "title=${{ github.event.inputs.title }}" >> $GITHUB_OUTPUT
+            echo "playlist_id=${{ github.event.inputs.playlist_id }}" >> $GITHUB_OUTPUT
+            echo "keep_audio=${{ github.event.inputs.keep_audio }}" >> $GITHUB_OUTPUT
+            echo "keep_video=${{ github.event.inputs.keep_video }}" >> $GITHUB_OUTPUT
+          else
+            # Issue trigger - parse issue body
+            BODY="${{ github.event.issue.body }}"
+
+            # Extract Drive link (first URL in body after "Google Drive Link")
+            LINK=$(echo "$BODY" | sed -n '/Google Drive Link/,/^[^ ]/p' | grep -Eo 'https?://[^ ]+' | head -1)
+            # Fallback: any drive.google.com link
+            if [[ -z "$LINK" ]]; then
+              LINK=$(echo "$BODY" | grep -Eo 'https?://drive\.google\.com[^ ]+' | head -1)
+            fi
+
+            # Extract title (optional)
+            TITLE=$(echo "$BODY" | sed -n '/Custom Title/,/^[^ ]/p' | tail -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v 'Custom Title' | head -1)
+            # Clean up "optional" placeholder
+            TITLE=$(echo "$TITLE" | sed 's/ *(optional).*//')
+
+            # Extract playlist ID (optional)
+            PLAYLIST=$(echo "$BODY" | sed -n '/Playlist ID/,/^[^ ]/p' | tail -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v 'Playlist ID' | head -1)
+            PLAYLIST=$(echo "$PLAYLIST" | sed 's/ *(optional).*//')
+
+            # Extract checkboxes
+            KEEP_AUDIO=$(echo "$BODY" | grep -c "Keep audio file after conversion" || echo "false")
+            KEEP_VIDEO=$(echo "$BODY" | grep -c "Keep video file after upload" || echo "false")
+
+            echo "drive_link=$LINK" >> $GITHUB_OUTPUT
+            echo "title=$TITLE" >> $GITHUB_OUTPUT
+            echo "playlist_id=$PLAYLIST" >> $GITHUB_OUTPUT
+            echo "keep_audio=$KEEP_AUDIO" >> $GITHUB_OUTPUT
+            echo "keep_video=$KEEP_VIDEO" >> $GITHUB_OUTPUT
+
+            echo "Parsed: link=$LINK, title=$TITLE, playlist=$PLAYLIST"
+          fi
+
+      - name: Validate Drive link
+        if: steps.parse.outputs.drive_link == ''
+        run: |
+          echo "❌ No Google Drive link found in issue body"
+          exit 1
+
       - name: Run pipeline
         env:
           PIPELINE_PASSWORD: ${{ secrets.PIPELINE_PASSWORD }}
         run: |
           cd code_upload
 
-          # Build command with optional arguments
-          CMD="python tafseer_pipeline.py"
+          CMD="python tafseer_pipeline.py \"${{ steps.parse.outputs.drive_link }}\""
 
-          # Add drive link or file ID
-          if [[ -n "${{ github.event.inputs.drive_link }}" ]]; then
-            CMD="$CMD \"${{ github.event.inputs.drive_link }}\""
+          if [[ -n "${{ steps.parse.outputs.title }}" && "${{ steps.parse.outputs.title }}" != " " ]]; then
+            CMD="$CMD --title \"${{ steps.parse.outputs.title }}\""
           fi
 
-          # Add optional title
-          if [[ -n "${{ github.event.inputs.title }}" ]]; then
-            CMD="$CMD --title \"${{ github.event.inputs.title }}\""
+          if [[ -n "${{ steps.parse.outputs.playlist_id }}" && "${{ steps.parse.outputs.playlist_id }}" != " " ]]; then
+            CMD="$CMD --playlist \"${{ steps.parse.outputs.playlist_id }}\""
           fi
 
-          # Add optional playlist
-          if [[ -n "${{ github.event.inputs.playlist_id }}" ]]; then
-            CMD="$CMD --playlist \"${{ github.event.inputs.playlist_id }}\""
-          fi
-
-          # Add keep flags
-          if [[ "${{ github.event.inputs.keep_audio }}" == "true" ]]; then
+          if [[ "${{ steps.parse.outputs.keep_audio }}" == "1" || "${{ steps.parse.outputs.keep_audio }}" == "true" ]]; then
             CMD="$CMD --keep-audio"
           fi
 
-          if [[ "${{ github.event.inputs.keep_video }}" == "true" ]]; then
+          if [[ "${{ steps.parse.outputs.keep_video }}" == "1" || "${{ steps.parse.outputs.keep_video }}" == "true" ]]; then
             CMD="$CMD --keep-video"
           fi
 
@@ -108,3 +154,31 @@ jobs:
           name: pipeline-logs
           path: code_upload/pipeline.log
           retention-days: 7
+
+      - name: Close issue on success
+        if: github.event_name == 'issues' && success()
+        uses: peter-evans/close-issue@v3
+        with:
+          issue-number: ${{ github.event.issue.number }}
+          comment: |
+            ✅ **Upload Complete!**
+
+            Your video has been processed and uploaded to YouTube (unlisted) and added to the playlist.
+
+            Check the [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for details.
+
+      - name: Comment on issue on failure
+        if: github.event_name == 'issues' && failure()
+        uses: peter-evans/create-or-update-comment@v4
+        with:
+          issue-number: ${{ github.event.issue.number }}
+          body: |
+            ❌ **Upload Failed**
+
+            The pipeline encountered an error. Check the [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for logs.
+
+            Common issues:
+            - Expired tokens (need refresh)
+            - Invalid Drive link
+            - YouTube quota exceeded
+            - Video too large (>2hr timeout)

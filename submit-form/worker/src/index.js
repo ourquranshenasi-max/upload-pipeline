@@ -445,7 +445,7 @@ async function dispatchWorkflow(env, value) {
     {
       method: "POST",
       headers: {
-        authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`,
+        authorization: `Bearer ${String(env.GH_DISPATCH_TOKEN).trim()}`,
         accept: "application/vnd.github+json",
         "x-github-api-version": "2022-11-28",
         "content-type": "application/json",
@@ -453,12 +453,12 @@ async function dispatchWorkflow(env, value) {
       },
       body: JSON.stringify({
         ref: env.GITHUB_REF || "main",
+        // Only send inputs we set; omitted ones use the workflow defaults
+        // (default playlist, keep_audio/keep_video false).
         inputs: {
           drive_link: value.driveLink,
           title: value.title,
-          playlist_id: env.DEFAULT_PLAYLIST_ID || "",
-          keep_audio: false,
-          keep_video: false,
+          ...(env.DEFAULT_PLAYLIST_ID ? { playlist_id: env.DEFAULT_PLAYLIST_ID } : {}),
         },
       }),
     },
@@ -514,7 +514,8 @@ export async function handleSubmit(request, env) {
     return null;
   });
   if (!res || !res.ok) {
-    console.error("GitHub dispatch failed", res ? res.status : "network error");
+    const detail = res ? (await res.text().catch(() => "")).slice(0, 500) : "network error";
+    console.error("GitHub dispatch failed", res ? res.status : "", detail);
     return showError("We couldn't start the upload just now. Please wait a few minutes and try again; if it keeps failing, contact the owner.", 502);
   }
 

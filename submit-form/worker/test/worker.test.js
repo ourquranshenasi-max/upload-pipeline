@@ -103,8 +103,9 @@ test("submit dispatches the workflow with structured inputs", async (t) => {
   assert.equal(payload.inputs.drive_link, `https://drive.google.com/file/d/${DRIVE_ID}/view`);
   assert.equal(payload.inputs.title,
     "Tafseer e Quran | Session 264 | Ayat 5-12 | Surah Al-Baqarah | 2027-01-01");
-  assert.equal(payload.inputs.keep_audio, false);
-  assert.equal(payload.inputs.keep_video, false);
+  assert.equal("keep_audio" in payload.inputs, false);
+  assert.equal("keep_video" in payload.inputs, false);
+  assert.equal("playlist_id" in payload.inputs, false);
   assert.equal(calls[0].init.headers.authorization, "Bearer token");
 });
 

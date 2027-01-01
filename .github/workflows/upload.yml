@@ -34,6 +34,9 @@ jobs:
     name: Run Tafseer Pipeline
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      issues: write
+      contents: read
 
     # Only run for issues with "upload-request" label being added, or manual dispatch
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.label.name == 'upload-request')

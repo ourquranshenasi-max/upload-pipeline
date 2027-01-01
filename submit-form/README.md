@@ -1,0 +1,139 @@
+# Anonymous submission form
+
+A simple web form so anyone with the link and the shared password can submit
+a session for upload — no GitHub account, no name, no issue. The form checks
+the password, validates the Google Drive link (MP4/MP3/M4A) and session
+details, then starts the existing **Upload to YouTube** GitHub Actions
+workflow. Uploads land on YouTube as **unlisted** and are added to the
+default playlist, exactly as before.
+
+```
+visitor -> form (Cloudflare Worker) -> workflow_dispatch -> GitHub Actions -> YouTube (unlisted)
+```
+
+The password and GitHub token exist only as Worker secrets. Nothing
+sensitive is sent to the browser.
+
+## What submitters see
+
+Fields mirror the old issue form: Drive link and session number (required),
+ayat discussed, surah name, date (optional), plus the shared password.
+Playlist choice and keep-files options are intentionally not exposed to
+anonymous submitters; the default playlist is used and no artifacts are kept.
+
+## One-time setup
+
+### 0. Apply the hardened workflow (required before deploying the form)
+
+The file `submit-form/github/upload.yml` in this repo is a hardened
+replacement for `.github/workflows/upload.yml`. It must be applied by the
+repo owner, because GitHub does not let apps modify workflow files without
+a special permission. The old workflow interpolates submitter input into
+shell commands and `eval`s them, which is unsafe once anonymous submitters
+can trigger it.
+
+To apply it: open `submit-form/github/upload.yml` on GitHub, copy its full
+contents, then open `.github/workflows/upload.yml`, click the pencil
+(edit) icon, select all, paste, and commit. Behavior is otherwise the
+same: issue submissions with the `upload-request` label still work, and
+uploads are still unlisted.
+
+### 1. Create a fine-grained GitHub token for the form
+
+GitHub → Settings → Developer settings → Fine-grained tokens → Generate:
+
+- Repository access: **only** `upload-pipeline`
+- Permissions: **Actions: Read and write** (nothing else)
+- Expiration: pick a date you will remember to rotate (e.g. 1 year)
+
+Copy the token; you will paste it into Cloudflare in step 3. Never commit it
+or send it in chat.
+
+### 2. Create a free Cloudflare account
+
+Sign up at cloudflare.com (free plan is enough). You will deploy the Worker
+in `worker/` with Wrangler, Cloudflare's CLI:
+
+```bash
+cd submit-form/worker
+npm install
+npx wrangler login
+```
+
+### 3. Create the KV namespace (rate limits, duplicates, log)
+
+```bash
+npx wrangler kv namespace create SUBMISSIONS
+```
+
+Uncomment the `[[kv_namespaces]]` block in `wrangler.toml` and paste the id
+it prints. Without KV the form still works, but there is no rate limiting,
+duplicate detection, or submission log — not recommended for a public link.
+
+### 4. Set the secrets
+
+```bash
+npx wrangler secret put SUBMIT_PASSWORD     # the shared password you give submitters
+npx wrangler secret put GH_DISPATCH_TOKEN   # the fine-grained token from step 1
+```
+
+Use a **new** password for this form, not one that has appeared anywhere in
+this public repo (see "Security cleanup" below).
+
+### 5. Deploy
+
+```bash
+npx wrangler deploy
+```
+
+Wrangler prints your form URL, like
+`https://upload-pipeline-submit.<your-subdomain>.workers.dev`.
+Share that link plus the password with submitters.
+
+### 6. Test
+
+Submit a real (or throwaway) Drive link through the form and watch the run
+under the repo's **Actions** tab. Confirm the video arrives unlisted in the
+playlist. Also test a wrong password (should be rejected) and submitting
+the same file twice (second attempt should say it was already submitted).
+
+## Optional: captcha
+
+To add Cloudflare Turnstile: create a Turnstile widget in the Cloudflare
+dashboard, put its site key in `TURNSTILE_SITE_KEY` in `wrangler.toml`, run
+`npx wrangler secret put TURNSTILE_SECRET`, and redeploy.
+
+## Day-to-day controls
+
+- **Pause submissions:** set `SUBMISSIONS_PAUSED = "true"` in
+  `wrangler.toml` and redeploy.
+- **Rotate the password:** `npx wrangler secret put SUBMIT_PASSWORD` with the
+  new value (takes effect immediately, no redeploy).
+- **Limits:** `RATE_LIMIT_PER_IP_PER_HOUR` (default 5) and `DAILY_LIMIT`
+  (default 10) in `wrangler.toml`. Note the YouTube API quota allows roughly
+  6 uploads/day on the default quota, so a daily limit near that protects
+  the quota from being burned by spam.
+- **Submission log:** stored privately in KV as `log:<reference>` entries
+  (title, Drive file ID, hashed IP, timestamp; kept 90 days). Duplicate
+  Drive files are blocked for 7 days.
+
+## Security cleanup (do this before sharing the form link)
+
+This repo is public, and older files contain password material: an example
+password in `SETUP_GITHUB.md` and a hardcoded fallback password in
+`code_upload/server.py`. Treat any password that ever appeared in the repo
+as compromised:
+
+1. Rotate `PIPELINE_PASSWORD` in the repo's Actions secrets, and use a
+   different new password for the form (`SUBMIT_PASSWORD`).
+2. Remove the example password from `SETUP_GITHUB.md` and the hardcoded
+   fallback from `code_upload/server.py` (fail closed if the env var is
+   unset).
+3. Consider making the repo private, as `SETUP_GITHUB.md` itself recommends.
+   Note the form backend does not care either way; the token is scoped to
+   this repo only.
+
+The workflow in `.github/workflows/upload.yml` passes all submitter input
+through environment variables and argument arrays (no `eval`, no shell
+interpolation), so a crafted title or link cannot run commands in Actions
+or reach the YouTube secrets. Keep it that way when editing.

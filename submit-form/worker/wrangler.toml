@@ -1,0 +1,28 @@
+name = "upload-pipeline-submit"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# Non-secret settings. Secrets (SUBMIT_PASSWORD, GH_DISPATCH_TOKEN, and
+# optionally TURNSTILE_SECRET) are set with `wrangler secret put` or in the
+# Cloudflare dashboard, never in this file.
+[vars]
+GITHUB_OWNER = "ourquranshenasi-max"
+GITHUB_REPO = "upload-pipeline"
+WORKFLOW_FILE = "upload.yml"
+GITHUB_REF = "main"
+# Leave empty to use the pipeline's built-in default playlist.
+DEFAULT_PLAYLIST_ID = ""
+RATE_LIMIT_PER_IP_PER_HOUR = "5"
+DAILY_LIMIT = "10"
+# Kill switch: set to "true" and redeploy to pause submissions.
+SUBMISSIONS_PAUSED = "false"
+# Optional captcha: set your Turnstile site key here and the secret via
+# `wrangler secret put TURNSTILE_SECRET`. Leave empty to disable.
+TURNSTILE_SITE_KEY = ""
+
+# Rate limiting, duplicate detection, and a private submission log.
+# Create the namespace once, then uncomment and fill in the id:
+#   wrangler kv namespace create SUBMISSIONS
+# [[kv_namespaces]]
+# binding = "SUBMISSIONS"
+# id = "REPLACE_WITH_KV_NAMESPACE_ID"

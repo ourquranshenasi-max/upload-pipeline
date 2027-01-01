@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import worker, {
+  buildTitle,
+  extractDriveFileId,
+  passwordMatches,
+  validateSubmission,
+} from "../src/index.js";
+
+const DRIVE_ID = "1abcDEF1234567890xyzABC456789";
+const DRIVE_LINK = `https://drive.google.com/file/d/${DRIVE_ID}/view?usp=sharing`;
+
+test("extractDriveFileId accepts Drive share links and bare IDs", () => {
+  assert.equal(extractDriveFileId(DRIVE_LINK), DRIVE_ID);
+  assert.equal(extractDriveFileId(`https://drive.google.com/open?id=${DRIVE_ID}`), DRIVE_ID);
+  assert.equal(extractDriveFileId(DRIVE_ID), DRIVE_ID);
+});
+
+test("extractDriveFileId rejects other hosts and junk", () => {
+  assert.equal(extractDriveFileId("https://example.com/file/d/1abcDEF1234567890xyzABC456789/view"), null);
+  assert.equal(extractDriveFileId("https://drive.google.com.evil.com/file/d/1abcDEF1234567890xyzABC456789/view"), null);
+  assert.equal(extractDriveFileId("not a link"), null);
+  assert.equal(extractDriveFileId(""), null);
+});
+
+test("buildTitle matches the issue-form title format", () => {
+  assert.equal(
+    buildTitle({ session: "264", ayat: "5-12", surah: "Al-Baqarah", date: "2027-01-01" }),
+    "Tafseer e Quran | Session 264 | Ayat 5-12 | Surah Al-Baqarah | 2027-01-01",
+  );
+  assert.equal(buildTitle({ session: "264", ayat: "", surah: "", date: "" }),
+    "Tafseer e Quran | Session 264");
+});
+
+test("validateSubmission normalizes a good submission", () => {
+  const result = validateSubmission({
+    drive_link: DRIVE_LINK,
+    session_number: "264",
+    ayat_discussed: "5-12",
+    surah_name: "Surah Al-Baqarah",
+    session_date: "2027-01-01",
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.value.driveLink, `https://drive.google.com/file/d/${DRIVE_ID}/view`);
+  assert.equal(result.value.title,
+    "Tafseer e Quran | Session 264 | Ayat 5-12 | Surah Al-Baqarah | 2027-01-01");
+});
+
+test("validateSubmission rejects shell metacharacters and bad fields", () => {
+  const base = { drive_link: DRIVE_LINK, session_number: "264" };
+  assert.equal(validateSubmission({ ...base, session_number: "264; rm -rf" }).ok, false);
+  assert.equal(validateSubmission({ ...base, surah_name: 'x"; curl evil #' }).ok, false);
+  assert.equal(validateSubmission({ ...base, ayat_discussed: "$(reboot)" }).ok, false);
+  assert.equal(validateSubmission({ ...base, session_date: "2027-02-30" }).ok, false);
+  assert.equal(validateSubmission({ ...base, drive_link: "https://example.com/a.mp3" }).ok, false);
+});
+
+test("passwordMatches is exact", async () => {
+  assert.equal(await passwordMatches("correct horse", "correct horse"), true);
+  assert.equal(await passwordMatches("correct hors", "correct horse"), false);
+  assert.equal(await passwordMatches("", "correct horse"), false);
+});
+
+function fakeKv() {
+  const store = new Map();
+  return {
+    store,
+    async get(key) { return store.get(key) ?? null; },
+    async put(key, value) { store.set(key, value); },
+  };
+}
+
+function submitRequest(fields) {
+  const body = new FormData();
+  for (const [k, v] of Object.entries(fields)) body.set(k, v);
+  return new Request("https://form.example/submit", { method: "POST", body });
+}
+
+const goodFields = {
+  drive_link: DRIVE_LINK,
+  session_number: "264",
+  ayat_discussed: "5-12",
+  surah_name: "Al-Baqarah",
+  session_date: "2027-01-01",
+  password: "test-password",
+};
+
+test("submit dispatches the workflow with structured inputs", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ url, init });
+    return new Response(null, { status: 204 });
+  });
+  const env = { SUBMIT_PASSWORD: "test-password", GH_DISPATCH_TOKEN: "token", SUBMISSIONS: fakeKv() };
+  const res = await worker.fetch(submitRequest(goodFields), env);
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /Received, thank you/);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url,
+    /api\.github\.com\/repos\/ourquranshenasi-max\/upload-pipeline\/actions\/workflows\/upload\.yml\/dispatches/);
+  const payload = JSON.parse(calls[0].init.body);
+  assert.equal(payload.ref, "main");
+  assert.equal(payload.inputs.drive_link, `https://drive.google.com/file/d/${DRIVE_ID}/view`);
+  assert.equal(payload.inputs.title,
+    "Tafseer e Quran | Session 264 | Ayat 5-12 | Surah Al-Baqarah | 2027-01-01");
+  assert.equal(payload.inputs.keep_audio, false);
+  assert.equal(payload.inputs.keep_video, false);
+  assert.equal(calls[0].init.headers.authorization, "Bearer token");
+});
+
+test("wrong password never reaches GitHub", async (t) => {
+  let called = false;
+  t.mock.method(globalThis, "fetch", async () => { called = true; return new Response(null, { status: 204 }); });
+  const env = { SUBMIT_PASSWORD: "test-password", GH_DISPATCH_TOKEN: "token" };
+  const res = await worker.fetch(submitRequest({ ...goodFields, password: "nope" }), env);
+  assert.equal(res.status, 401);
+  assert.equal(called, false);
+});
+
+test("duplicate file is rejected when KV is bound", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
+  const kv = fakeKv();
+  const env = { SUBMIT_PASSWORD: "test-password", GH_DISPATCH_TOKEN: "token", SUBMISSIONS: kv };
+  const first = await worker.fetch(submitRequest(goodFields), env);
+  assert.equal(first.status, 200);
+  const second = await worker.fetch(submitRequest(goodFields), env);
+  assert.equal(second.status, 409);
+});
+
+test("missing secrets fail closed", async () => {
+  const res = await worker.fetch(submitRequest(goodFields), {});
+  assert.equal(res.status, 503);
+});
+
+test("GET / serves the form without leaking secrets", async () => {
+  const res = await worker.fetch(new Request("https://form.example/"),
+    { SUBMIT_PASSWORD: "test-password", GH_DISPATCH_TOKEN: "token" });
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /Google Drive link/);
+  assert.doesNotMatch(html, /test-password/);
+});

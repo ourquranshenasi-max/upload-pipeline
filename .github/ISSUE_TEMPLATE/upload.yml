@@ -32,8 +32,8 @@ body:
     id: ayat_discussed
     attributes:
       label: Ayat Discussed (optional)
-      placeholder: "5-12"
-      description: Range (e.g., 5-12) or single (e.g., 15)
+      placeholder: "e.g., 5-12 or 15"
+      description: Leave empty if not applicable. Examples: 5-12, 15, 1-30
     validations:
       required: false
   - type: input

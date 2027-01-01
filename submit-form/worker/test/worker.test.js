@@ -89,17 +89,24 @@ test("submit dispatches the workflow with structured inputs", async (t) => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     calls.push({ url, init });
-    return new Response(null, { status: 204 });
+    return Response.json({
+      workflow_run_id: 12345,
+      html_url: "https://github.com/ourquranshenasi-max/upload-pipeline/actions/runs/12345",
+    });
   });
   const env = { SUBMIT_PASSWORD: "test-password", GH_DISPATCH_TOKEN: "token", SUBMISSIONS: fakeKv() };
   const res = await worker.fetch(submitRequest(goodFields), env);
   assert.equal(res.status, 200);
-  assert.match(await res.text(), /Received, thank you/);
+  const successHtml = await res.text();
+  assert.match(successHtml, /Received, thank you/);
+  assert.match(successHtml, /View progress and logs/);
+  assert.match(successHtml, /\/status\/[a-f0-9]{16}/);
   assert.equal(calls.length, 1);
   assert.match(calls[0].url,
     /api\.github\.com\/repos\/ourquranshenasi-max\/upload-pipeline\/actions\/workflows\/upload\.yml\/dispatches/);
   const payload = JSON.parse(calls[0].init.body);
   assert.equal(payload.ref, "main");
+  assert.equal(payload.return_run_details, true);
   assert.equal(payload.inputs.drive_link, `https://drive.google.com/file/d/${DRIVE_ID}/view`);
   assert.equal(payload.inputs.title,
     "Tafseer e Quran | Session 264 | Ayat 5-12 | Surah Al-Baqarah | 2027-01-01");
@@ -143,4 +150,43 @@ test("GET / serves the form without leaking secrets", async () => {
   assert.match(html, /id="title-preview"/);
   assert.match(html, /Video title preview/);
   assert.doesNotMatch(html, /test-password/);
+});
+
+test("status page shows steps, logs, and YouTube link", async (t) => {
+  const kv = fakeKv();
+  kv.store.set("log:abcdef0123456789", JSON.stringify({
+    title: "Tafseer e Quran | Session 264",
+    runId: 12345,
+    runUrl: "https://github.com/ourquranshenasi-max/upload-pipeline/actions/runs/12345",
+  }));
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url.endsWith("/actions/runs/12345")) {
+      return Response.json({ status: "completed", conclusion: "success" });
+    }
+    if (url.endsWith("/actions/runs/12345/jobs")) {
+      return Response.json({ jobs: [{ id: 999, steps: [
+        { name: "Set up job", status: "completed", conclusion: "success" },
+        { name: "Run upload pipeline", status: "completed", conclusion: "success" },
+      ] }] });
+    }
+    if (url.endsWith("/actions/jobs/999/logs")) {
+      return new Response("2027-01-02T00:00:00.0000000Z Uploaded: https://www.youtube.com/watch?v=abc123XYZ\n");
+    }
+    return new Response(null, { status: 404 });
+  });
+  const env = { SUBMIT_PASSWORD: "test-password", GH_DISPATCH_TOKEN: "token", SUBMISSIONS: kv };
+  const res = await worker.fetch(new Request("https://form.example/status/abcdef0123456789"), env);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /Uploaded/);
+  assert.match(html, /Downloading, converting and uploading/);
+  assert.match(html, /View logs/);
+  assert.match(html, /youtube\.com\/watch\?v=abc123XYZ/);
+});
+
+test("unknown status reference is a friendly 404", async () => {
+  const env = { SUBMIT_PASSWORD: "test-password", GH_DISPATCH_TOKEN: "token", SUBMISSIONS: fakeKv() };
+  const res = await worker.fetch(new Request("https://form.example/status/abcdef0123456789"), env);
+  assert.equal(res.status, 404);
+  assert.match(await res.text(), /Status not found/);
 });

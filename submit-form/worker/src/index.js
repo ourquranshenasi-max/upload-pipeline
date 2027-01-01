@@ -134,12 +134,13 @@ const SECURITY_HEADERS = {
     "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; form-action 'self'; base-uri 'none'",
 };
 
-function page(bodyHtml) {
+function page(bodyHtml, { refreshSeconds = 0 } = {}) {
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+${refreshSeconds ? `<meta http-equiv="refresh" content="${refreshSeconds}">` : ""}
 <title>Tafseer Session Upload</title>
 <style>
   :root {
@@ -239,6 +240,32 @@ function page(bodyHtml) {
   .ok { border: 1px solid var(--ok); color: var(--ok); background: var(--ok-bg); }
   .footer { text-align: center; color: var(--muted); font-size: .88rem; margin: 22px 0 0; }
   .center { text-align: center; }
+
+  .btnlink {
+    display: inline-block; margin-top: 18px; padding: 12px 22px; border-radius: 12px;
+    font-weight: 700; text-decoration: none; color: #fff;
+    background: linear-gradient(160deg, var(--teal), var(--teal-dark));
+    box-shadow: 0 8px 18px rgba(15, 118, 110, .25);
+  }
+  .btnlink.secondary {
+    background: transparent; color: var(--teal-dark);
+    border: 1.5px solid var(--line); box-shadow: none; padding: 10px 18px;
+  }
+  @media (prefers-color-scheme: dark) { .btnlink.secondary { color: #7fd8c3; } }
+  .steps { list-style: none; margin: 22px 4px 4px; padding: 0; }
+  .steps li { padding: 7px 0; display: flex; gap: 12px; align-items: baseline; }
+  .step-icon { width: 20px; text-align: center; flex: none; font-weight: 700; }
+  .step-done { color: var(--muted); } .step-done .step-icon { color: var(--ok); }
+  .step-active { font-weight: 700; } .step-active .step-icon { color: var(--gold); }
+  .step-waiting { color: var(--muted); }
+  .step-failed { color: var(--error); font-weight: 700; }
+  .logs { margin-top: 20px; border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; background: var(--soft); }
+  .logs summary { cursor: pointer; font-weight: 700; }
+  .logs pre {
+    margin: 12px 0 4px; max-height: 320px; overflow: auto; white-space: pre-wrap;
+    overflow-wrap: anywhere; font-size: .8rem; line-height: 1.45;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
   .hp { position: absolute; left: -9999px; }
 </style>
 </head>
@@ -358,7 +385,7 @@ export function renderForm(env, { error = "", values = {} } = {}) {
     ${TITLE_PREVIEW_SCRIPT}`);
 }
 
-function renderSuccess(title, ref) {
+function renderSuccess(title, ref, runUrl = "") {
   return page(`
     ${BADGE}
     <h1>Received, thank you</h1>
@@ -367,13 +394,14 @@ function renderSuccess(title, ref) {
       <div class="preview-label"><span>Video title</span></div>
       <div id="title-preview">${escapeHtml(title)}</div>
     </div>
-    <p class="subtitle" style="margin-top:18px">Downloading, converting, and uploading usually takes a while.
+    <p class="subtitle" style="margin-top:18px">Downloading, converting, and uploading usually takes a few minutes.
        The video will appear on YouTube as unlisted and be added to the playlist.
        No need to submit it again.</p>
+    ${ref ? `<p class="center"><a class="btnlink" href="/status/${escapeHtml(ref)}">View progress and logs</a></p>` : ""}
+    ${runUrl ? `<p class="center"><a class="btnlink secondary" href="${escapeHtml(runUrl)}" target="_blank" rel="noopener">Full progress on GitHub</a></p>` : ""}
     ${ref ? `<p class="hint center">Reference: ${escapeHtml(ref)}</p>` : ""}
     `);
 }
-
 
 async function verifyTurnstile(env, token, ip) {
   const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
@@ -419,7 +447,7 @@ async function checkLimits(env, ip, fileId) {
   return { ok: true };
 }
 
-async function recordSubmission(env, ip, value, ref) {
+async function recordSubmission(env, ip, value, ref, run = {}) {
   const kv = env.SUBMISSIONS;
   if (!kv) return;
   const ipHash = (await sha256Hex(`${env.SUBMIT_PASSWORD}:${ip}`)).slice(0, 16);
@@ -427,7 +455,7 @@ async function recordSubmission(env, ip, value, ref) {
     kv.put(`dup:${value.fileId}`, ref, { expirationTtl: 7 * 24 * 3600 }),
     kv.put(
       `log:${ref}`,
-      JSON.stringify({ at: new Date().toISOString(), title: value.title, fileId: value.fileId, ipHash }),
+      JSON.stringify({ at: new Date().toISOString(), title: value.title, fileId: value.fileId, ipHash, runId: run.runId || null, runUrl: run.runUrl || null }),
       { expirationTtl: 90 * 24 * 3600 },
     ),
   ]);
@@ -450,6 +478,7 @@ async function dispatchWorkflow(env, value) {
       },
       body: JSON.stringify({
         ref: env.GITHUB_REF || "main",
+        return_run_details: true,
         // Only send inputs we set; omitted ones use the workflow defaults
         // (default playlist, keep_audio/keep_video false).
         inputs: {
@@ -505,7 +534,7 @@ export async function handleSubmit(request, env) {
   });
   if (!limits.ok) return showError(limits.error, limits.status);
 
-  const ref = crypto.randomUUID().slice(0, 8);
+  const ref = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
   const res = await dispatchWorkflow(env, value).catch((err) => {
     console.error("GitHub dispatch request failed", err);
     return null;
@@ -516,9 +545,161 @@ export async function handleSubmit(request, env) {
     return showError("We couldn't start the upload just now. Please wait a few minutes and try again; if it keeps failing, contact the owner.", 502);
   }
 
-  await recordSubmission(env, ip, value, ref).catch((err) => console.error("KV log failed", err));
-  return new Response(renderSuccess(value.title, env.SUBMISSIONS ? ref : ""), { headers: SECURITY_HEADERS });
+  const runData = await res.json().catch(() => ({}));
+  const run = {
+    runId: runData.workflow_run_id || null,
+    runUrl: runData.html_url || "",
+  };
+  await recordSubmission(env, ip, value, ref, run).catch((err) => console.error("KV log failed", err));
+  return new Response(renderSuccess(value.title, env.SUBMISSIONS ? ref : "", run.runUrl), { headers: SECURITY_HEADERS });
 }
+
+
+function githubHeaders(env) {
+  return {
+    authorization: `Bearer ${String(env.GH_DISPATCH_TOKEN || "").trim()}`,
+    accept: "application/vnd.github+json",
+    "x-github-api-version": "2022-11-28",
+    "user-agent": "upload-pipeline-submit-form",
+  };
+}
+
+function repoParts(env) {
+  return {
+    owner: env.GITHUB_OWNER || "ourquranshenasi-max",
+    repo: env.GITHUB_REPO || "upload-pipeline",
+    workflow: env.WORKFLOW_FILE || "upload.yml",
+  };
+}
+
+const FRIENDLY_STEPS = [
+  [/set up job/i, "Preparing"],
+  [/checkout/i, "Preparing files"],
+  [/set up python/i, "Preparing tools"],
+  [/install/i, "Installing tools"],
+  [/parse|prepare/i, "Reading submission details"],
+  [/upload pipeline|run.*pipeline/i, "Downloading, converting and uploading"],
+  [/summary|complete job|post /i, "Finishing up"],
+];
+
+function friendlyStep(name) {
+  for (const [pattern, label] of FRIENDLY_STEPS) {
+    if (pattern.test(name)) return label;
+  }
+  return name;
+}
+
+function cleanLogTail(text, maxLines = 50) {
+  const lines = text
+    .replace(/\x1b\[[0-9;]*m/g, "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s?/, ""))
+    .filter((line) => line.trim() !== "");
+  return lines.slice(-maxLines).join("\n");
+}
+
+function findYouTubeUrl(text) {
+  const match = text.match(/https:\/\/(?:www\.)?youtube\.com\/watch\?v=[\w-]+|https:\/\/youtu\.be\/[\w-]+/);
+  return match ? match[0] : "";
+}
+
+export async function handleStatus(env, ref) {
+  const kv = env.SUBMISSIONS;
+  const recordRaw = kv ? await kv.get(`log:${ref}`).catch(() => null) : null;
+  if (!recordRaw) {
+    return new Response(page(`${BADGE}<h1>Status not found</h1>
+      <p class="subtitle">This progress link is unknown or has expired.
+      If you just submitted, please use the link from the confirmation page.</p>
+      <p class="center"><a class="btnlink" href="/">Back to the upload form</a></p>`),
+      { status: 404, headers: SECURITY_HEADERS });
+  }
+  const record = JSON.parse(recordRaw);
+  const { owner, repo, workflow } = repoParts(env);
+  const actionsUrl = `https://github.com/${owner}/${repo}/actions/workflows/${workflow}`;
+
+  if (!record.runId) {
+    return new Response(page(`${BADGE}<h1>Upload progress</h1>
+      <div class="preview"><div class="preview-label"><span>Video title</span></div>
+      <div id="title-preview">${escapeHtml(record.title || "")}</div></div>
+      <p class="subtitle" style="margin-top:18px">This submission was received before live tracking
+      was added, so detailed progress is not available here.</p>
+      <p class="center"><a class="btnlink" href="${actionsUrl}" target="_blank" rel="noopener">View uploads on GitHub</a></p>`),
+      { headers: SECURITY_HEADERS });
+  }
+
+  const api = `https://api.github.com/repos/${owner}/${repo}`;
+  const [runRes, jobsRes] = await Promise.all([
+    fetch(`${api}/actions/runs/${record.runId}`, { headers: githubHeaders(env) }).catch(() => null),
+    fetch(`${api}/actions/runs/${record.runId}/jobs`, { headers: githubHeaders(env) }).catch(() => null),
+  ]);
+  const run = runRes && runRes.ok ? await runRes.json().catch(() => null) : null;
+  const jobsData = jobsRes && jobsRes.ok ? await jobsRes.json().catch(() => null) : null;
+  const job = jobsData?.jobs?.[0] || null;
+
+  const status = run?.status || "unknown";
+  const conclusion = run?.conclusion || "";
+  const done = status === "completed";
+  const succeeded = done && conclusion === "success";
+  const failed = done && !succeeded;
+
+  let headline = "Processing your upload";
+  let note = "This page refreshes automatically every 15 seconds. You can also bookmark it and come back later.";
+  if (["queued", "waiting", "pending", "requested"].includes(status)) {
+    headline = "In the queue";
+    note = "Your upload is waiting its turn. This page refreshes automatically every 15 seconds.";
+  } else if (succeeded) {
+    headline = "Uploaded";
+    note = "Your video is on YouTube as unlisted and added to the playlist.";
+  } else if (failed) {
+    headline = "Something went wrong";
+    note = "The upload did not finish. Please contact the owner and mention the reference below.";
+  } else if (status === "unknown") {
+    headline = "Checking progress";
+    note = "We could not reach GitHub just now. This page will try again shortly.";
+  }
+
+  let logTail = "";
+  let youtubeUrl = "";
+  if (job?.id) {
+    const logRes = await fetch(`${api}/actions/jobs/${job.id}/logs`, {
+      headers: githubHeaders(env),
+    }).catch(() => null);
+    if (logRes && logRes.ok) {
+      const text = await logRes.text().catch(() => "");
+      logTail = cleanLogTail(text);
+      youtubeUrl = findYouTubeUrl(text);
+    }
+  }
+
+  const steps = (job?.steps || [])
+    .filter((step) => !/^post /i.test(step.name))
+    .map((step) => {
+      let icon = "○";
+      let cls = "step-waiting";
+      if (step.status === "completed" && step.conclusion === "success") { icon = "✓"; cls = "step-done"; }
+      else if (step.status === "completed" && step.conclusion === "failure") { icon = "✗"; cls = "step-failed"; }
+      else if (step.status === "in_progress") { icon = "●"; cls = "step-active"; }
+      return `<li class="${cls}"><span class="step-icon">${icon}</span>${escapeHtml(friendlyStep(step.name))}</li>`;
+    })
+    .join("");
+
+  const runUrl = record.runUrl || `https://github.com/${owner}/${repo}/actions/runs/${record.runId}`;
+  return new Response(page(`
+    ${BADGE}
+    <h1>${escapeHtml(headline)}</h1>
+    <p class="${succeeded ? "ok" : failed ? "error" : "subtitle"} center">${escapeHtml(note)}</p>
+    <div class="preview"><div class="preview-label"><span>Video title</span></div>
+    <div id="title-preview">${escapeHtml(record.title || "")}</div></div>
+    ${steps ? `<ul class="steps">${steps}</ul>` : ""}
+    ${succeeded && youtubeUrl ? `<p class="center"><a class="btnlink" href="${escapeHtml(youtubeUrl)}" target="_blank" rel="noopener">Watch on YouTube</a></p>` : ""}
+    ${logTail ? `<details class="logs" ${failed ? "open" : ""}><summary>View logs</summary><pre>${escapeHtml(logTail)}</pre></details>`
+      : `<p class="hint center" style="margin-top:18px">Detailed logs appear here as the upload progresses.</p>`}
+    <p class="center"><a class="btnlink secondary" href="${escapeHtml(runUrl)}" target="_blank" rel="noopener">Full progress on GitHub</a></p>
+    <p class="hint center">Reference: ${escapeHtml(ref)}</p>`,
+    { refreshSeconds: done ? 0 : 15 }),
+    { headers: SECURITY_HEADERS });
+}
+
 
 export default {
   async fetch(request, env) {
@@ -528,6 +709,10 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/submit") {
       return handleSubmit(request, env);
+    }
+    const statusMatch = url.pathname.match(/^\/status\/([a-f0-9]{8,32})$/);
+    if (request.method === "GET" && statusMatch) {
+      return handleStatus(env, statusMatch[1]);
     }
     return new Response("Not found", { status: 404, headers: { "content-type": "text/plain" } });
   },

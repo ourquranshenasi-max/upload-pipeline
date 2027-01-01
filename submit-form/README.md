@@ -20,6 +20,11 @@ Fields mirror the old issue form: Drive link and session number (required),
 ayat discussed, surah name, date (optional), plus the shared password.
 Playlist choice and keep-files options are intentionally not exposed to
 anonymous submitters; the default playlist is used and no artifacts are kept.
+The page shows a live preview of the video title as the form is filled in.
+After submitting, the confirmation page links to a progress page
+(`/status/<reference>`) that auto-refreshes with progress steps and the
+latest workflow log lines, and shows the YouTube link when the upload
+finishes.
 
 ## One-time setup
 
@@ -102,19 +107,102 @@ To add Cloudflare Turnstile: create a Turnstile widget in the Cloudflare
 dashboard, put its site key in `TURNSTILE_SITE_KEY` in `wrangler.toml`, run
 `npx wrangler secret put TURNSTILE_SECRET`, and redeploy.
 
-## Day-to-day controls
+## Working on this in future
+
+You do not need a computer running for the form to work. It lives on
+Cloudflare, uploads run on GitHub Actions, and both are free at this scale.
+You only need your computer (with Node.js installed) when you want to
+change something.
+
+Where things live:
+
+| Piece | Location |
+| --- | --- |
+| Form code | `submit-form/worker/src/index.js` in this repo |
+| Form settings | `submit-form/worker/wrangler.toml` |
+| Live form | Cloudflare dashboard -> Workers & Pages -> `upload-pipeline-submit` |
+| Password + GitHub token | Cloudflare Worker secrets (never in the repo) |
+| Upload workflow | `.github/workflows/upload.yml` |
+| Submission log / rate limits | Cloudflare KV namespace bound as `SUBMISSIONS` |
+
+### Updating the form after a code change
+
+```bash
+cd upload-pipeline/submit-form/worker
+git pull
+npm install          # only needed the first time, or after dependency changes
+npx wrangler login   # only if you logged out since last time
+npx wrangler deploy
+```
+
+Secrets survive deploys; you do not re-enter the password or token.
+After deploying, hard-refresh the form page (Ctrl+F5) if it looks unchanged.
+When you are done, `npx wrangler logout` removes the Cloudflare login from
+your computer. The form keeps running without it.
+
+### Running the tests
+
+```bash
+cd submit-form/worker
+npm test
+```
+
+### Watching live logs
+
+```bash
+cd submit-form/worker
+npx wrangler tail
+```
+
+Leave it running, submit the form, and watch for errors. Ctrl+C stops it.
+The same logs are in the Cloudflare dashboard under the Worker's Logs tab.
+
+### Day-to-day controls
 
 - **Pause submissions:** set `SUBMISSIONS_PAUSED = "true"` in
-  `wrangler.toml` and redeploy.
-- **Rotate the password:** `npx wrangler secret put SUBMIT_PASSWORD` with the
-  new value (takes effect immediately, no redeploy).
+  `wrangler.toml` and redeploy. Set it back to `"false"` and redeploy to
+  resume.
+- **Change the shared password:**
+  `npx wrangler secret put SUBMIT_PASSWORD` and type the new one. Takes
+  effect immediately, no redeploy needed. Tell submitters the new password.
+- **Rotate the GitHub token** (before it expires, or if it leaks): create a
+  new fine-grained token exactly as in setup step 1 (only this repo,
+  Actions: Read and write), then
+  `npx wrangler secret put GH_DISPATCH_TOKEN` and paste it. Delete the old
+  token in GitHub afterwards. If the token expires, submissions fail with
+  the "couldn't start the upload" message until you do this, so set a
+  calendar reminder a week before its expiry date.
 - **Limits:** `RATE_LIMIT_PER_IP_PER_HOUR` (default 5) and `DAILY_LIMIT`
-  (default 10) in `wrangler.toml`. Note the YouTube API quota allows roughly
-  6 uploads/day on the default quota, so a daily limit near that protects
-  the quota from being burned by spam.
+  (default 10) in `wrangler.toml`, then redeploy. Note the YouTube API
+  quota allows roughly 6 uploads/day on the default quota, so a daily
+  limit near that protects the quota from being burned by spam.
 - **Submission log:** stored privately in KV as `log:<reference>` entries
-  (title, Drive file ID, hashed IP, timestamp; kept 90 days). Duplicate
-  Drive files are blocked for 7 days.
+  (title, Drive file ID, timestamp, hashed IP, workflow run link; kept
+  90 days). Duplicate Drive files are blocked for 7 days. You can browse
+  KV in the Cloudflare dashboard under Storage & Databases -> KV.
+
+### Troubleshooting
+
+Run `npx wrangler tail`, submit the form, and read the error line:
+
+- `GitHub dispatch failed 401` - the token value in the
+  `GH_DISPATCH_TOKEN` secret is wrong or expired. Regenerate the token and
+  set the secret again.
+- `GitHub dispatch failed 403` - the token exists but is not allowed to
+  start workflows. On the token's GitHub settings page check: repository
+  access is only `upload-pipeline`, and Actions permission is
+  **Read and write** (not Read-only). Fix, regenerate, set the secret again.
+- `GitHub dispatch failed 404` - the token cannot see the repo or workflow,
+  usually because the repository was not selected on the token.
+- "Incorrect password" for everyone - the `SUBMIT_PASSWORD` secret is not
+  what you think it is. Set it again with `npx wrangler secret put
+  SUBMIT_PASSWORD`.
+- Form loads but submissions say the form is not fully set up - one of the
+  two secrets is missing. Set both as in setup step 5.
+- Upload starts but fails in Actions - open the run in the repo's Actions
+  tab (the progress page links to it). Common causes: the Drive file is
+  not shared with viewer access, the file is too large, or the YouTube
+  daily quota is used up.
 
 ## Security cleanup (do this before sharing the form link)
 

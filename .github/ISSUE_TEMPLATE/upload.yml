@@ -8,38 +8,10 @@ body:
       value: |
         Paste a Google Drive share link below. The pipeline will download, convert to video, and upload to YouTube (unlisted) adding it to the playlist.
 
-        **Title Preview** (updates as you type):
-        <div id="title-preview" style="background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: 12px; margin: 12px 0; font-family: monospace; font-size: 14px; color: #0969da;">
-          Tafseer e Quran | Session <span id="p-session">_</span> <span id="p-ayat" style="display:none;">| Ayat <span id="p-ayat-val"></span></span> <span id="p-surah" style="display:none;">| <span id="p-surah-val"></span></span> <span id="p-date" style="display:none;">| <span id="p-date-val"></span></span>
-        </div>
+        **Title Format:**
+        `Tafseer e Quran | Session <number> | Ayat <range> | Surah <name> | <date>`
 
-        <script>
-        function updatePreview() {
-          const session = document.getElementById('session_number')?.value || '_';
-          const ayat = document.getElementById('ayat_discussed')?.value || '';
-          const surah = document.getElementById('surah_name')?.value || '';
-          const date = document.getElementById('session_date')?.value || '';
-
-          document.getElementById('p-session').textContent = session;
-
-          const ayatEl = document.getElementById('p-ayat');
-          const ayatVal = document.getElementById('p-ayat-val');
-          if (ayat) { ayatVal.textContent = ayat; ayatEl.style.display = 'inline'; } else { ayatEl.style.display = 'none'; }
-
-          const surahEl = document.getElementById('p-surah');
-          const surahVal = document.getElementById('p-surah-val');
-          if (surah) { surahVal.textContent = surah; surahEl.style.display = 'inline'; } else { surahEl.style.display = 'none'; }
-
-          const dateEl = document.getElementById('p-date');
-          const dateVal = document.getElementById('p-date-val');
-          if (date) { dateVal.textContent = date; dateEl.style.display = 'inline'; } else { dateEl.style.display = 'none'; }
-        }
-
-        ['session_number', 'ayat_discussed', 'surah_name', 'session_date'].forEach(id => {
-          const el = document.getElementById(id);
-          if (el) el.addEventListener('input', updatePreview);
-        });
-        </script>
+        Only filled fields appear in the final title.
   - type: input
     id: drive_link
     attributes:
@@ -69,7 +41,7 @@ body:
     attributes:
       label: Surah Name (optional)
       placeholder: "Al-Baqarah"
-      description: Arabic or English name
+      description: Arabic or English name (will be prefixed with "Surah ")
     validations:
       required: false
   - type: input

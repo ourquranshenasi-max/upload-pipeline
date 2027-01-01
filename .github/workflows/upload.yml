@@ -99,14 +99,26 @@ jobs:
             # Extract Ayat Discussed (optional)
             AYAT=$(echo "$BODY" | sed -n '/Ayat Discussed/,/^[^ ]/p' | tail -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v 'Ayat Discussed' | head -1)
             AYAT=$(echo "$AYAT" | sed 's/ *(optional).*//')
+            # Filter out "No response"
+            [[ "$AYAT" == "No response" ]] && AYAT=""
 
             # Extract Surah Name (optional)
             SURAH=$(echo "$BODY" | sed -n '/Surah Name/,/^[^ ]/p' | tail -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v 'Surah Name' | head -1)
             SURAH=$(echo "$SURAH" | sed 's/ *(optional).*//')
+            # Filter out "No response"
+            [[ "$SURAH" == "No response" ]] && SURAH=""
+            # Add "Surah " prefix if not already present
+            if [[ -n "$SURAH" && "$SURAH" != " " ]]; then
+              if [[ ! "$SURAH" =~ ^(Surah|Sura|Surah\s|Sura\s) ]]; then
+                SURAH="Surah ${SURAH}"
+              fi
+            fi
 
             # Extract Date (optional)
             DATE=$(echo "$BODY" | sed -n '/Date/,/^[^ ]/p' | tail -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v 'Date' | head -1)
             DATE=$(echo "$DATE" | sed 's/ *(optional).*//')
+            # Filter out "No response"
+            [[ "$DATE" == "No response" ]] && DATE=""
 
             # Build title: "Tafseer e Quran | Session x | Ayat 5-12 | Surah y | Date"
             TITLE="Tafseer e Quran | Session ${SESSION}"

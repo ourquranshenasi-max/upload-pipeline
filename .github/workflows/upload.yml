@@ -29,6 +29,12 @@ on:
   issues:
     types: [labeled]
 
+# Queue uploads instead of running them in parallel: parallel runs race on
+# YouTube quota and token refresh.
+concurrency:
+  group: tafseer-upload
+  cancel-in-progress: false
+
 jobs:
   upload:
     name: Run Tafseer Pipeline
@@ -38,7 +44,9 @@ jobs:
       issues: write
       contents: read
 
-    # Only run for issues with "upload-request" label being added, or manual dispatch
+    # Only run for issues with "upload-request" label being added, or manual dispatch.
+    # The public submission form uses workflow_dispatch after checking the
+    # shared password in the form backend.
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.label.name == 'upload-request')
 
     steps:
@@ -70,120 +78,125 @@ jobs:
           TOKEN_YOUTUBE_JSON: ${{ secrets.TOKEN_YOUTUBE_JSON }}
         run: |
           cd code_upload
-          echo "$CLIENT_SECRET_JSON" > client_secret.json
-          echo "$TOKEN_DRIVE_JSON" > token_drive.json
-          echo "$TOKEN_YOUTUBE_JSON" > token.json
+          printf '%s' "$CLIENT_SECRET_JSON" > client_secret.json
+          printf '%s' "$TOKEN_DRIVE_JSON" > token_drive.json
+          printf '%s' "$TOKEN_YOUTUBE_JSON" > token.json
+          chmod 600 client_secret.json token_drive.json token.json
 
+      # All submitter-controlled values arrive via env:, never interpolated
+      # into the shell script, so quotes or $(...) in a title or link cannot
+      # execute as shell commands.
       - name: Parse inputs (manual or from issue)
         id: parse
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DRIVE_LINK: ${{ github.event.inputs.drive_link }}
+          INPUT_TITLE: ${{ github.event.inputs.title }}
+          INPUT_PLAYLIST_ID: ${{ github.event.inputs.playlist_id }}
+          INPUT_KEEP_AUDIO: ${{ github.event.inputs.keep_audio }}
+          INPUT_KEEP_VIDEO: ${{ github.event.inputs.keep_video }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            # Manual trigger - use inputs directly
-            echo "drive_link=${{ github.event.inputs.drive_link }}" >> $GITHUB_OUTPUT
-            echo "title=${{ github.event.inputs.title }}" >> $GITHUB_OUTPUT
-            echo "playlist_id=${{ github.event.inputs.playlist_id }}" >> $GITHUB_OUTPUT
-            echo "keep_audio=${{ github.event.inputs.keep_audio }}" >> $GITHUB_OUTPUT
-            echo "keep_video=${{ github.event.inputs.keep_video }}" >> $GITHUB_OUTPUT
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            DRIVE_LINK="$INPUT_DRIVE_LINK"
+            TITLE="$INPUT_TITLE"
+            PLAYLIST="$INPUT_PLAYLIST_ID"
+            KEEP_AUDIO="$INPUT_KEEP_AUDIO"
+            KEEP_VIDEO="$INPUT_KEEP_VIDEO"
           else
             # Issue trigger - parse issue body
-            BODY="${{ github.event.issue.body }}"
-
-            # Extract Drive link (first URL in body after "Google Drive Link")
-            LINK=$(echo "$BODY" | sed -n '/Google Drive Link/,/^[^ ]/p' | grep -Eo 'https?://[^ ]+' | head -1)
-            # Fallback: any drive.google.com link
+            LINK=$(printf '%s' "$ISSUE_BODY" | sed -n '/Google Drive Link/,/^[^ ]/p' | grep -Eo 'https?://[^ ]+' | head -1 || true)
             if [[ -z "$LINK" ]]; then
-              LINK=$(echo "$BODY" | grep -Eo 'https?://drive\.google\.com[^ ]+' | head -1)
+              LINK=$(printf '%s' "$ISSUE_BODY" | grep -Eo 'https?://drive\.google\.com[^ ]+' | head -1 || true)
             fi
+            DRIVE_LINK="$LINK"
 
-            # Extract Session Number (required)
-            SESSION=$(echo "$BODY" | sed -n '/Session Number/,/^[^ ]/p' | tail -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v 'Session Number' | head -1)
-            SESSION=$(echo "$SESSION" | sed 's/ *(optional).*//')
+            extract_field() {
+              printf '%s' "$ISSUE_BODY" | sed -n "/$1/,/^[^ ]/p" | tail -1 \
+                | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v "$1" | head -1 \
+                | sed 's/ *(optional).*//'
+            }
 
-            # Extract Ayat Discussed (optional)
-            AYAT=$(echo "$BODY" | sed -n '/Ayat Discussed/,/^[^ ]/p' | tail -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v 'Ayat Discussed' | head -1)
-            AYAT=$(echo "$AYAT" | sed 's/ *(optional).*//')
-            # Filter out "No response"
-            [[ "$AYAT" == "No response" ]] && AYAT=""
-
-            # Extract Surah Name (optional)
-            SURAH=$(echo "$BODY" | sed -n '/Surah Name/,/^[^ ]/p' | tail -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v 'Surah Name' | head -1)
-            SURAH=$(echo "$SURAH" | sed 's/ *(optional).*//')
-            # Filter out "No response"
-            [[ "$SURAH" == "No response" ]] && SURAH=""
-            # Add "Surah " prefix if not already present
-            if [[ -n "$SURAH" && "$SURAH" != " " ]]; then
-              if [[ ! "$SURAH" =~ ^(Surah|Sura|Surah\s|Sura\s) ]]; then
-                SURAH="Surah ${SURAH}"
-              fi
+            SESSION=$(extract_field 'Session Number')
+            AYAT=$(extract_field 'Ayat Discussed')
+            [[ "$AYAT" == "No response" || "$AYAT" == "_No response_" ]] && AYAT=""
+            SURAH=$(extract_field 'Surah Name')
+            [[ "$SURAH" == "No response" || "$SURAH" == "_No response_" ]] && SURAH=""
+            if [[ -n "$SURAH" && ! "$SURAH" =~ ^(Surah|Sura)[[:space:]] ]]; then
+              SURAH="Surah ${SURAH}"
             fi
+            DATE=$(extract_field 'Date')
+            [[ "$DATE" == "No response" || "$DATE" == "_No response_" ]] && DATE=""
 
-            # Extract Date (optional)
-            DATE=$(echo "$BODY" | sed -n '/Date/,/^[^ ]/p' | tail -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v 'Date' | head -1)
-            DATE=$(echo "$DATE" | sed 's/ *(optional).*//')
-            # Filter out "No response"
-            [[ "$DATE" == "No response" ]] && DATE=""
-
-            # Build title: "Tafseer e Quran | Session x | Ayat 5-12 | Surah y | Date"
             TITLE="Tafseer e Quran | Session ${SESSION}"
-            if [[ -n "$AYAT" && "$AYAT" != " " ]]; then
-              TITLE="${TITLE} | Ayat ${AYAT}"
+            [[ -n "$AYAT" ]] && TITLE="${TITLE} | Ayat ${AYAT}"
+            [[ -n "$SURAH" ]] && TITLE="${TITLE} | ${SURAH}"
+            [[ -n "$DATE" ]] && TITLE="${TITLE} | ${DATE}"
+
+            PLAYLIST=$(extract_field 'Playlist ID')
+            [[ "$PLAYLIST" == "No response" || "$PLAYLIST" == "_No response_" ]] && PLAYLIST=""
+
+            KEEP_AUDIO=false
+            KEEP_VIDEO=false
+            if printf '%s' "$ISSUE_BODY" | grep -qiE '^- \[x\] Keep audio file'; then
+              KEEP_AUDIO=true
             fi
-            if [[ -n "$SURAH" && "$SURAH" != " " ]]; then
-              TITLE="${TITLE} | ${SURAH}"
+            if printf '%s' "$ISSUE_BODY" | grep -qiE '^- \[x\] Keep video file'; then
+              KEEP_VIDEO=true
             fi
-            if [[ -n "$DATE" && "$DATE" != " " ]]; then
-              TITLE="${TITLE} | ${DATE}"
-            fi
-
-            # Extract playlist ID (optional)
-            PLAYLIST=$(echo "$BODY" | sed -n '/Playlist ID/,/^[^ ]/p' | tail -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v 'Playlist ID' | head -1)
-            PLAYLIST=$(echo "$PLAYLIST" | sed 's/ *(optional).*//')
-
-            # Extract checkboxes
-            KEEP_AUDIO=$(echo "$BODY" | grep -c "Keep audio file after conversion" || echo "false")
-            KEEP_VIDEO=$(echo "$BODY" | grep -c "Keep video file after upload" || echo "false")
-
-            echo "drive_link=$LINK" >> $GITHUB_OUTPUT
-            echo "title=$TITLE" >> $GITHUB_OUTPUT
-            echo "playlist_id=$PLAYLIST" >> $GITHUB_OUTPUT
-            echo "keep_audio=$KEEP_AUDIO" >> $GITHUB_OUTPUT
-            echo "keep_video=$KEEP_VIDEO" >> $GITHUB_OUTPUT
-
-            echo "Parsed: link=$LINK, title=$TITLE, playlist=$PLAYLIST"
           fi
 
-      - name: Validate Drive link
-        if: steps.parse.outputs.drive_link == ''
-        run: |
-          echo "❌ No Google Drive link found in issue body"
-          exit 1
+          # Strip newlines so a value cannot inject extra step outputs.
+          DRIVE_LINK=${DRIVE_LINK//$'\n'/}
+          TITLE=${TITLE//$'\n'/}
+          PLAYLIST=${PLAYLIST//$'\n'/}
+
+          if [[ -z "$DRIVE_LINK" ]]; then
+            echo "No Google Drive link found"
+            exit 1
+          fi
+          if [[ ! "$DRIVE_LINK" =~ ^https://(drive|docs)\.google\.com/ && ! "$DRIVE_LINK" =~ ^[A-Za-z0-9_-]{25,}$ ]]; then
+            echo "Drive link must be a drive.google.com URL or a file ID"
+            exit 1
+          fi
+
+          {
+            echo "drive_link=$DRIVE_LINK"
+            echo "title=$TITLE"
+            echo "playlist_id=$PLAYLIST"
+            echo "keep_audio=$KEEP_AUDIO"
+            echo "keep_video=$KEEP_VIDEO"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Parsed: link=$DRIVE_LINK, title=$TITLE, playlist=$PLAYLIST"
 
       - name: Run pipeline
         env:
           PIPELINE_PASSWORD: ${{ secrets.PIPELINE_PASSWORD }}
+          DRIVE_LINK: ${{ steps.parse.outputs.drive_link }}
+          TITLE: ${{ steps.parse.outputs.title }}
+          PLAYLIST_ID: ${{ steps.parse.outputs.playlist_id }}
+          KEEP_AUDIO: ${{ steps.parse.outputs.keep_audio }}
+          KEEP_VIDEO: ${{ steps.parse.outputs.keep_video }}
         run: |
           cd code_upload
 
-          CMD="python tafseer_pipeline.py \"${{ steps.parse.outputs.drive_link }}\""
-
-          if [[ -n "${{ steps.parse.outputs.title }}" && "${{ steps.parse.outputs.title }}" != " " ]]; then
-            CMD="$CMD --title \"${{ steps.parse.outputs.title }}\""
+          ARGS=("$DRIVE_LINK")
+          if [[ -n "$TITLE" && "$TITLE" != " " ]]; then
+            ARGS+=(--title "$TITLE")
+          fi
+          if [[ -n "$PLAYLIST_ID" && "$PLAYLIST_ID" != " " && "$PLAYLIST_ID" != "No response" && "$PLAYLIST_ID" != "_No response_" ]]; then
+            ARGS+=(--playlist "$PLAYLIST_ID")
+          fi
+          if [[ "$KEEP_AUDIO" == "true" || "$KEEP_AUDIO" == "1" ]]; then
+            ARGS+=(--keep-audio)
+          fi
+          if [[ "$KEEP_VIDEO" == "true" || "$KEEP_VIDEO" == "1" ]]; then
+            ARGS+=(--keep-video)
           fi
 
-          if [[ -n "${{ steps.parse.outputs.playlist_id }}" && "${{ steps.parse.outputs.playlist_id }}" != " " ]]; then
-            CMD="$CMD --playlist \"${{ steps.parse.outputs.playlist_id }}\""
-          fi
-
-          if [[ "${{ steps.parse.outputs.keep_audio }}" == "1" || "${{ steps.parse.outputs.keep_audio }}" == "true" ]]; then
-            CMD="$CMD --keep-audio"
-          fi
-
-          if [[ "${{ steps.parse.outputs.keep_video }}" == "1" || "${{ steps.parse.outputs.keep_video }}" == "true" ]]; then
-            CMD="$CMD --keep-video"
-          fi
-
-          echo "Running: $CMD"
-          eval $CMD
+          printf 'Running pipeline for: %s\n' "$DRIVE_LINK"
+          python tafseer_pipeline.py "${ARGS[@]}"
 
       - name: Upload logs as artifact
         if: always()

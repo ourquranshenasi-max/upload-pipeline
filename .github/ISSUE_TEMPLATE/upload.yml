@@ -16,10 +16,27 @@ body:
     validations:
       required: true
   - type: input
-    id: title
+    id: session_number
     attributes:
-      label: Custom Title (optional)
-      placeholder: Tafseer e Qur'an | Session 264
+      label: Session Number (required)
+      placeholder: "264"
+      description: Numeric session number only
+    validations:
+      required: true
+  - type: input
+    id: surah_name
+    attributes:
+      label: Surah Name (optional)
+      placeholder: "Al-Baqarah"
+      description: Arabic or English name
+    validations:
+      required: false
+  - type: input
+    id: session_date
+    attributes:
+      label: Date (optional)
+      placeholder: "2027-01-01"
+      description: YYYY-MM-DD format
     validations:
       required: false
   - type: input
